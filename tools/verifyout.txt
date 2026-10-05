@@ -1,0 +1,12 @@
+COUNT: 11
+- [37ch/11ch pinned=false] Quality is not an act, it is a habit. | Will Durant
+- [32ch/15ch pinned=false] العلم في الصغر كالنقش على الحجر. | من الحكم العربي
+- [71ch/15ch pinned=false] People buy into the leader before they buy into the vision or the idea. | John C. Maxwell
+- [52ch/15ch pinned=false] Leadership is influence, nothing more, nothing less. | John C. Maxwell
+- [31ch/34ch pinned=false] الناس نيام، فإذا ماتوا انتبهوا. | الإمام علي بن أبي طالب عليه السلام
+- [86ch/15ch pinned=false] The mediocre teacher tells. The good teacher explains. The excellent teacher inspires. | John C. Maxwell
+- [23ch/34ch pinned=false] قيمة كل امرئ ما يُحسنه. | الإمام علي بن أبي طالب عليه السلام
+- [102ch/15ch pinned=false] The task of the leader is to get the task done. The task of the team is to make the leader's job easy. | John C. Maxwell
+- [24ch/15ch pinned=false] من جدّ وجد، ومن زرع حصد. | من الحكم العربي
+- [29ch/34ch pinned=false] احرث لسانك، فهو أخصب ما تحصد. | الإمام علي بن أبي طالب عليه السلام
+- [22ch/34ch pinned=false] رأس الحكمة مخافة الله. | الإمام علي بن أبي طالب عليه السلام

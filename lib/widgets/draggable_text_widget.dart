@@ -6,7 +6,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:math_expressions/math_expressions.dart' as me;
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';

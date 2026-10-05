@@ -4,12 +4,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:webview_flutter/webview_flutter.dart' as yt_mobile;
-import 'package:webview_windows/webview_windows.dart' as yt_windows;
+import 'package:webview_flutter_windows/webview_flutter_windows.dart'
+  as yt_windows;
 
 import '../../models/university_video.dart';
 
@@ -66,7 +67,8 @@ const String _ytEmbedWrapperHtml = r'''<!DOCTYPE html>
     var origin = window.location.origin;
     document.getElementById('player').src =
       'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) +
-      '?autoplay=1&rel=0&playsinline=1&enablejsapi=1&origin=' +
+      '?autoplay=1&controls=1&disablekb=0&fs=0&rel=0&playsinline=1' +
+      '&enablejsapi=1&origin=' +
       encodeURIComponent(origin);
 
     window.addEventListener('message', function (event) {
@@ -98,9 +100,9 @@ const String _ytEmbedWrapperHtml = r'''<!DOCTYPE html>
 /// Injected into every document WebView2 creates (including the cross-origin
 /// YouTube iframe) to keep playback inside the app: refuses clicks on links
 /// that leave for YouTube, suppresses the context menu / drag-out and hides the
-/// player top bar (video title link and share buttons). The settings button is
-/// the one deliberate exception: quality, captions and playback speed remain
-/// useful without giving the reader a route out of the app.
+/// player top bar (video title link and share buttons). It deliberately does
+/// not intercept ordinary clicks: YouTube owns its controls, including the
+/// settings menu, while popup navigation remains denied by WebView2.
 const String _ytEmbedGuardScript = r'''
 (function () {
   function harden() {
@@ -110,27 +112,6 @@ const String _ytEmbedGuardScript = r'''
     document.addEventListener('dragstart', function (e) {
       e.preventDefault();
     }, true);
-    document.addEventListener('click', function (e) {
-      var node = e.target;
-      var settings = node;
-      while (settings && settings.nodeType === 1) {
-        if (settings.classList &&
-            (settings.classList.contains('ytp-settings-button') ||
-             settings.classList.contains('ytp-settings-menu'))) {
-          return;
-        }
-        settings = settings.parentNode;
-      }
-      while (node && node.nodeType === 1) {
-        var href = node.getAttribute && (node.getAttribute('href') || '');
-        if (href && /youtube\.com|youtu\.be|googlevideo/i.test(href)) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        node = node.parentNode;
-      }
-    }, true);
     try {
       var style = document.createElement('style');
       style.textContent =
@@ -138,7 +119,7 @@ const String _ytEmbedGuardScript = r'''
         '.ytp-watch-later-button,.ytp-youtube-button,.ytp-watermark' +
         '{display:none !important}' +
         '.ytp-settings-button{display:block !important;pointer-events:auto !important}' +
-        '.ytp-settings-menu{pointer-events:auto !important}';
+        '.ytp-settings-menu,.ytp-panel-menu{pointer-events:auto !important}';
       (document.head || document.documentElement).appendChild(style);
     } catch (err) {}
   }
@@ -314,7 +295,7 @@ class _PlayerWithFallbackState extends State<_PlayerWithFallback> {
               color: const Color(0xFF0B1120),
               child: const Center(
                 child: Icon(
-                  LucideIcons.youtube,
+                  LucideIcons.clapperboard,
                   color: Color(0xFFEF4444),
                   size: 48,
                 ),
@@ -370,7 +351,8 @@ class _YouTubeEmbedViewState extends State<YouTubeEmbedView> {
   String? _error;
 
   String get _embedUrl =>
-      '$_ytEmbedBase/${widget.videoId}?autoplay=1&rel=0&playsinline=1';
+      '$_ytEmbedBase/${widget.videoId}'
+      '?autoplay=1&controls=1&disablekb=0&fs=0&rel=0&playsinline=1';
 
   /// Wrapper page URL, hosted on [_ytWrapperHost] so the YouTube iframe request
   /// carries the `Referer` header YouTube now requires.

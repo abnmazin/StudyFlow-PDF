@@ -1,0 +1,15 @@
+11 quotations prepared.
+  — Leadership is influence, nothing more, nothing less.  [John C. Maxwell]
+  — The task of the leader is to get the task done. The task of the team is to make the leader's job easy.  [John C. Maxwell]
+  — People buy into the leader before they buy into the vision or the idea.  [John C. Maxwell]
+  — The mediocre teacher tells. The good teacher explains. The excellent teacher inspires.  [John C. Maxwell]
+  — Quality is not an act, it is a habit.  [Will Durant]
+  — رأس الحكمة مخافة الله.  [الإمام علي بن أبي طالب عليه السلام]
+  — قيمة كل امرئ ما يُحسنه.  [الإمام علي بن أبي طالب عليه السلام]
+  — الناس نيام، فإذا ماتوا انتبهوا.  [الإمام علي بن أبي طالب عليه السلام]
+  — احرث لسانك، فهو أخصب ما تحصد.  [الإمام علي بن أبي طالب عليه السلام]
+  — العلم في الصغر كالنقش على الحجر.  [من الحكم العربي]
+  — من جدّ وجد، ومن زرع حصد.  [من الحكم العربي]
+
+Wrote 11 quotations to dashboard_quotes.
+The panel is admin-editable: right-click it on the dashboard to open the manager.

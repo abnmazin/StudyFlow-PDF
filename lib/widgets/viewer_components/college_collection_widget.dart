@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/university_folder.dart';
 import '../../models/university_file.dart';
@@ -902,7 +902,7 @@ class _CollegeCollectionWidgetState extends State<CollegeCollectionWidget> {
           child: Row(
             children: [
               const Icon(
-                LucideIcons.youtube,
+                LucideIcons.clapperboard,
                 size: 14,
                 color: Color(0xFFF87171),
               ),
@@ -947,7 +947,7 @@ class _CollegeCollectionWidgetState extends State<CollegeCollectionWidget> {
                       child: Row(
                         children: [
                           const Icon(
-                            LucideIcons.youtube,
+                            LucideIcons.clapperboard,
                             size: 14,
                             color: Colors.white,
                           ),

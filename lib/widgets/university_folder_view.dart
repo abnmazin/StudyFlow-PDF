@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:isar/isar.dart';
 
 import '../models/app_user.dart';
@@ -333,7 +333,7 @@ class _FolderViewScreenState extends State<FolderViewScreen> {
             TextButton.icon(
               onPressed: _showAddVideoDialog,
               icon: const Icon(
-                LucideIcons.youtube,
+                LucideIcons.clapperboard,
                 size: 18,
                 color: Color(0xFFEF4444),
               ),
@@ -515,7 +515,7 @@ class _VideoTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
-                LucideIcons.youtube,
+                LucideIcons.clapperboard,
                 color: Color(0xFFEF4444),
                 size: 22,
               ),

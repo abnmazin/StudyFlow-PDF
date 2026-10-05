@@ -15,11 +15,10 @@ list(APPEND FLUTTER_PLUGIN_LIST
   pasteboard
   printing
   url_launcher_windows
-  webview_windows
+  webview_flutter_windows
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
-  pdfium_flutter
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

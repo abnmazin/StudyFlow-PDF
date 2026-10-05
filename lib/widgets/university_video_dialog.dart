@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/app_user.dart';
 import '../services/university_service.dart';
@@ -115,7 +115,7 @@ class _UniversityVideoDialogState extends State<UniversityVideoDialog> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Icon(
-                      LucideIcons.youtube,
+                      LucideIcons.clapperboard,
                       color: Color(0xFFEF4444),
                       size: 24,
                     ),
@@ -242,7 +242,7 @@ class _UniversityVideoDialogState extends State<UniversityVideoDialog> {
                             color: Colors.white,
                           ),
                         )
-                      : const Icon(LucideIcons.youtube, size: 20),
+                      : const Icon(LucideIcons.clapperboard, size: 20),
                   label: Text(
                     _isAdding ? 'جاري الإضافة...' : 'إضافة الفيديو',
                     style: const TextStyle(

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
 import '../screens/auth/login_screen.dart';
@@ -746,7 +746,7 @@ class _GlobalSettingsModalState extends State<GlobalSettingsModal> {
                         const SizedBox(height: 24),
                         _buildSectionHeader(
                           'شرح استخدام التطبيق',
-                          LucideIcons.youtube,
+                          LucideIcons.clapperboard,
                           textMuted,
                         ),
                         const SizedBox(height: 12),

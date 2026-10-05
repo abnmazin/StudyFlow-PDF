@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../models/app_user.dart';
@@ -1042,7 +1042,7 @@ class _FolderDetailScreenState extends State<_FolderDetailScreen> {
                             TextButton.icon(
                               onPressed: _adminAddVideo,
                               icon: const Icon(
-                                LucideIcons.youtube,
+                                LucideIcons.clapperboard,
                                 size: 18,
                                 color: Color(0xFFEF4444),
                               ),
@@ -1341,7 +1341,7 @@ class _FolderDetailScreenState extends State<_FolderDetailScreen> {
               child: Row(
                 children: [
                   const Icon(
-                    LucideIcons.youtube,
+                    LucideIcons.clapperboard,
                     color: Colors.white,
                     size: 18,
                   ),
@@ -1397,7 +1397,7 @@ class _FolderDetailScreenState extends State<_FolderDetailScreen> {
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: const Icon(
-                          LucideIcons.youtube,
+                          LucideIcons.clapperboard,
                           color: Color(0xFFEF4444),
                           size: 24,
                         ),

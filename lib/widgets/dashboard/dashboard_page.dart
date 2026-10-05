@@ -1,5 +1,5 @@
 ﻿import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../models/tutorial_video_config.dart';
 import '../../models/university_video.dart';
@@ -192,7 +192,7 @@ class _TutorialButton extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  LucideIcons.youtube,
+                  LucideIcons.clapperboard,
                   size: 32,
                   color: enabled
                       ? DashboardColors.accentSoft
