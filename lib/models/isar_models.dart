@@ -440,3 +440,129 @@ class ReadingDay {
 
   DateTime updatedAt = DateTime.now();
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// University library cache: the folders and files as this device last saw them
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// The university library lives in Firestore and its bytes in Supabase, so with
+// no connection there was nothing to read at all: the library screen listened to
+// a Firestore stream, the stream errored, and the reader saw an error instead of
+// their own library. These two collections are the offline copy — Isar is the
+// read layer, Firestore is the sync layer.
+//
+// Two rules this pair has to keep:
+//   * Every field of the Firestore document is mirrored, not the handful the
+//     listing draws. A folder rebuilt without `createdBy` or a file without
+//     `syncCode` is a folder that cannot be edited and a file the viewer cannot
+//     auto-link to a session, and neither failure is visible on the screen that
+//     cached it.
+//   * The cache is written from the same objects the screen reads, never rebuilt
+//     field by field at the call site, so the two shapes cannot drift apart.
+
+/// One `university_folders/{folderId}` document, as of [lastSyncedAt].
+@collection
+class CachedUniversityFolder {
+  Id id = Isar.autoIncrement;
+
+  /// The Firestore document id. Unique with `replace`, so a sync writes the same
+  /// row twice without the second write throwing.
+  @Index(unique: true, replace: true)
+  String folderId = '';
+
+  String universityId = '';
+  String name = '';
+  String createdBy = '';
+  int sortOrder = 0;
+  bool isDeleted = false;
+  DateTime createdAt = DateTime.now();
+
+  /// When this row last came from Firestore. Null until the first successful
+  /// sync, which is how the library screen tells "cached" from "fresh" and why a
+  /// number shown on it can be trusted.
+  DateTime? lastSyncedAt;
+}
+
+/// One `university_files/{fileId}` document, as of [lastSyncedAt].
+@collection
+class CachedUniversityFile {
+  Id id = Isar.autoIncrement;
+
+  /// The Firestore document id, unique with `replace` for the same reason the
+  /// folder's is.
+  @Index(unique: true, replace: true)
+  String fileId = '';
+
+  /// Indexed rather than only carried, because this is how the local library is
+  /// matched to a cloud file when a document opens: the cross-device identity is
+  /// the content hash, never a local id.
+  @Index()
+  String fileHash = '';
+
+  /// Indexed because every read of the file list asks for one folder's files.
+  @Index()
+  String folderId = '';
+
+  String universityId = '';
+  String name = '';
+  String storagePath = '';
+  String mimeType = 'application/pdf';
+  String uploadedBy = '';
+  String? syncCode;
+  int sizeBytes = 0;
+  int? totalPages;
+  int sortOrder = 0;
+  bool isDeleted = false;
+  DateTime uploadedAt = DateTime.now();
+
+  DateTime? lastSyncedAt;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PendingSyncItem: what this device owes the cloud
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// The one write the app used to drop on the floor: reading position was pushed
+// with `unawaited`, so scrolling a library booklet offline ended in a Firestore
+// error nobody read and a position that never left the device.
+//
+// This is a queue of *state*, not of events. The cloud document is
+// `university_file_progress/{fileHash}_{userId}` and it is last-write-wins, so a
+// queue that kept every page ever read offline would grow without bound and push
+// the reader's real position several pages behind. [queueKey] is therefore unique
+// with `replace`: queueing a second position for a file overwrites the first, and
+// what eventually goes up is where the reader actually stopped.
+//
+// Annotations are deliberately not here. They sync through the existing
+// whole-list reconcile in `performBidirectionalSync`, which hands the complete
+// local list to `SyncService.syncExistingAnnotations` and stamps each item
+// `isSynced` — the local list is already the queue, and a second one would write
+/// every note twice.
+
+@collection
+class PendingSyncItem {
+  Id id = Isar.autoIncrement;
+
+  /// `type:fileHash`, unique with `replace`. See above: one row per (kind, file),
+  /// holding the latest value, is what a last-write-wins document needs.
+  @Index(unique: true, replace: true)
+  String queueKey = '';
+
+  /// 'progress' today. A string rather than an Isar enum because Isar stores
+  /// enums as ints, and the number that means 'progress' would then be a
+  /// collection's business rather than something readable in the database file.
+  String type = '';
+
+  @Index()
+  String fileHash = '';
+
+  /// The Firestore fields as JSON, so the transport that sends a queued item is
+  /// the same code that sends a fresh one and cannot drift from it.
+  String payloadJson = '';
+
+  DateTime createdAt = DateTime.now();
+
+  /// How many times a send has been tried and failed. Kept so a permanently
+  /// unreachable item can be recognised instead of retried for ever.
+  int retryCount = 0;
+}

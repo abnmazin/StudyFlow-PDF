@@ -1525,9 +1525,12 @@ class _GlobalSettingsModalState extends State<GlobalSettingsModal> {
     Color textPrimary,
     Color textMuted,
   ) {
-    const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-    const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
-    const mcpModels = ['gemini-2.5 (personal)', 'gemini-2.0 (personal)'];
+    // Read from the provider instead of copying the ids: the dropdown and the
+    // fallback rotation used to carry two separate lists, and the copy here had
+    // already fallen behind (it still offered no `mixtral` the provider listed).
+    final geminiModels = AppProvider.geminiModelsList;
+    final groqModels = AppProvider.groqModelsList;
+    final mcpModels = AppProvider.mcpModelsList;
     final isMcp = app.aiProvider == 'mcp';
     final selectedModel = isMcp
         ? app.mcpModel

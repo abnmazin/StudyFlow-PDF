@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -19,6 +20,7 @@ import '../models/isar_models.dart';
 import 'file_hash_service.dart';
 import 'file_manager_service.dart';
 import 'library_sync_service.dart';
+import 'university_cache_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // UniversityService
@@ -39,6 +41,19 @@ class UniversityService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   SupabaseClient get _supabase => Supabase.instance.client;
   final FileManagerService _fileManager = FileManagerService();
+
+  /// The library's offline copy in Isar.
+  ///
+  /// One owner per backend: this class keeps every Firestore query, and
+  /// `UniversityCacheService` keeps every Isar one. The folder and file queries
+  /// are therefore written once, in one place, instead of being restated in a
+  /// cache class that would have to keep re-implementing the same filters, the
+  /// same soft-delete handling and the same ordering.
+  ///
+  /// `late final` rather than a field initialiser because `FileManagerService()`
+  /// is resolved through its own constructor and the cache must not touch its
+  /// database before `init()` has opened it.
+  late final UniversityCacheService _cache = UniversityCacheService();
 
   // Bucket name for university PDFs
   static const String _bucketName = 'university-pdfs';
@@ -66,7 +81,13 @@ class UniversityService {
 
   /// Must be called once with the authenticated user before any service calls.
   Future<void> init(AppUser user) async {
-    if (_isInitialized && _currentUser?.uid == user.uid) return;
+    if (_isInitialized && _currentUser?.uid == user.uid) {
+      if (_currentUser!.role != user.role ||
+          _currentUser!.universityId != user.universityId) {
+        _currentUser = user;
+      }
+      return;
+    }
     _currentUser = user;
     await _fileManager.init();
     _isInitialized = true;
@@ -132,21 +153,16 @@ class UniversityService {
     return folders;
   }
 
-  /// Streams folders in real-time for the current user's university.
+  /// Live folders for the current user's university, read from the offline cache.
+  ///
+  /// Isar rather than a Firestore snapshot, which is the whole point of the
+  /// cache: with no connection the old stream errored and the reader saw an
+  /// error instead of their own library. Writes reach this stream either way —
+  /// a sync puts the rows in Isar, and so does every admin write in this class —
+  /// so nothing waits on the network to appear.
   Stream<List<UniversityFolder>> streamFolders() {
     _ensureInitialized();
-
-    return _firestore
-        .collection('university_folders')
-        .where('universityId', isEqualTo: _universityId)
-        .where('isDeleted', isEqualTo: false)
-        .orderBy('sortOrder', descending: false)
-        .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map((doc) => UniversityFolder.fromFirestore(doc.id, doc.data()))
-              .toList(),
-        );
+    return _cache.watchFolders(_universityId);
   }
 
   // =========================================================================
@@ -296,6 +312,12 @@ class UniversityService {
     await folderRef.set(folder.toJson());
     await _bumpStats(folderDelta: 1);
 
+    // The library reads from Isar, so an admin's own folder would not appear in
+    // their list until the next sync — a rename or a create that visibly does
+    // nothing. The cache write is therefore part of every write below, not a
+    // background nicety.
+    await _cache.upsertFolders([folder], universityId: _universityId);
+
     debugPrint(
       '📂 [UniversityService] Created folder "${folder.name}" (${folder.id})',
     );
@@ -320,6 +342,29 @@ class UniversityService {
           .collection('university_folders')
           .doc(folderId)
           .update(updates);
+
+      // Read-modify-write the cached row rather than the partial `updates` map:
+      // the row is the only copy of the fields this call was not given, and
+      // writing the partial map over it would blank them.
+      final cached = await _cache.getFolders(_universityId);
+      final index = cached.indexWhere((f) => f.id == folderId);
+      if (index != -1) {
+        final current = cached[index];
+        await _cache.upsertFolders([
+          current.copyWith(
+            name: name?.trim(),
+            sortOrder: sortOrder,
+          ),
+        ], universityId: _universityId);
+      } else {
+        // The folder was created on another device and has not been synced yet,
+        // so there is no row to update. Leave it to the next sync rather than
+        // writing a half-filled one over the server's copy.
+        debugPrint(
+          '⚠️ [UniversityService] folder $folderId is not cached yet; '
+          'the next sync will pick the new name up.',
+        );
+      }
 
       debugPrint('📂 [UniversityService] Updated folder $folderId: $updates');
     }
@@ -352,6 +397,18 @@ class UniversityService {
     // One folder removal can retire every video link inside it, so the video
     // counter drops by however many the cascade actually touched.
     await _bumpStats(folderDelta: -1, videoDelta: -videos.docs.length);
+
+    // Soft-deleted in the cache rather than removed, so a file still inside the
+    // folder keeps a resolvable folder. The listing filters `isDeleted` and the
+    // folder disappears from it exactly as it did from the Firestore query.
+    final cached = await _cache.getFoldersIncludingDeleted(_universityId);
+    final index = cached.indexWhere((f) => f.id == folderId);
+    if (index != -1) {
+      await _cache.upsertFolders(
+        [cached[index].copyWith(isDeleted: true)],
+        universityId: _universityId,
+      );
+    }
 
     debugPrint('📂 [UniversityService] Soft-deleted folder $folderId');
   }
@@ -386,33 +443,35 @@ class UniversityService {
     return a.uploadedAt.compareTo(b.uploadedAt);
   }
 
-  /// Streams files in a folder in real-time.
+  /// Streams files in a folder, read from the offline cache.
+  ///
+  /// Isar for the same reason [streamFolders] is: a folder listing that errors
+  /// when the connection drops is a folder the reader cannot browse, which is the
+  /// whole failure this work exists to remove. An empty folder and a folder that
+  /// has not been synced yet both render as empty, and only the first is real —
+  /// `isLibrarySyncing` is what tells the reader apart.
   Stream<List<UniversityFile>> streamFilesInFolder(String folderId) {
     _ensureInitialized();
 
-    return _firestore
-        .collection('university_files')
-        .where('universityId', isEqualTo: _universityId)
-        .where('folderId', isEqualTo: folderId)
-        .where('isDeleted', isEqualTo: false)
-        .snapshots()
-        .map(
-          (snapshot) =>
-              snapshot.docs
-                  .map(
-                    (doc) => UniversityFile.fromFirestore(doc.id, doc.data()),
-                  )
-                  .toList()
-                ..sort(_compareFiles),
-        );
+    return _cache.watchFilesInFolder(_universityId, folderId);
   }
 
   /// Looks up a university library file by its content hash. Used by the
   /// document settings to surface the per-file sync code for an open PDF
   /// that came from the university library. Returns `null` when the user has
   /// no university, is not inited, or no file matches.
+  ///
+  /// The cache answers this, not Firestore. The caller is the document settings
+  /// of a file that is already open, which means it can be a file that was
+  /// opened while offline — and a sync code is what lets the viewer join its
+  /// session, so losing it offline would strand the reader in a document they
+  /// cannot share.
   Future<UniversityFile?> findUniversityFileByHash(String fileHash) async {
     if (!isReady || fileHash.isEmpty) return null;
+
+    final cached = await _cache.findFileByHash(fileHash);
+    if (cached != null) return cached;
+
     try {
       final snapshot = await _firestore
           .collection('university_files')
@@ -422,10 +481,14 @@ class UniversityService {
           .limit(1)
           .get();
       if (snapshot.docs.isEmpty) return null;
-      return UniversityFile.fromFirestore(
+      final file = UniversityFile.fromFirestore(
         snapshot.docs.first.id,
         snapshot.docs.first.data(),
       );
+      // Land it in the cache on the way past, so the next lookup of this hash —
+      // including the offline one — is a local read.
+      await _cache.upsertFiles([file], universityId: _universityId);
+      return file;
     } catch (e) {
       debugPrint('⚠️ [UniversityService] findUniversityFileByHash failed: $e');
       return null;
@@ -590,6 +653,13 @@ class UniversityService {
 
     await fileRef.set(universityFile.toJson());
     await _bumpStats(fileDelta: 1);
+
+    // Straight into the cache, so the new file is in the folder's listing
+    // without waiting for a sync that would be minutes away at best.
+    await _cache.upsertFiles(
+      [universityFile],
+      universityId: _universityId,
+    );
 
     debugPrint(
       '✅ [UniversityService] Upload complete: "$fileName" '
@@ -936,8 +1006,15 @@ class UniversityService {
   // SECTION 5: READING PROGRESS SYNC (CROSS-DEVICE)
   // =========================================================================
 
-  /// Writes the current reading progress to Firestore.
+  /// Writes the current reading progress: to the cloud when that is possible,
+  /// and to the queue when it is not.
   /// Firestore doc path: `university_file_progress/{fileHash}_{userId}`
+  ///
+  /// This was the app's one silently-lost write: the caller fires it with
+  /// `unawaited` on every scroll settle, so a device that went offline mid-read
+  /// simply dropped the position and reopened at the old page next time. A
+  /// failure now queues the payload instead of throwing it away, and
+  /// [flushPendingProgress] sends it when the device is back.
   Future<void> saveReadingProgress({
     required String fileHash,
     required int lastPage,
@@ -945,12 +1022,7 @@ class UniversityService {
   }) async {
     _ensureInitialized();
 
-    final progressId = '${fileHash}_$_userId';
-    final progressRef = _firestore
-        .collection('university_file_progress')
-        .doc(progressId);
-
-    await progressRef.set({
+    final payload = <String, dynamic>{
       'fileHash': fileHash,
       'userId': _userId,
       'universityId': _universityId,
@@ -958,16 +1030,41 @@ class UniversityService {
       'scrollTop': scrollTop,
       'lastReadAt': FieldValue.serverTimestamp(),
       'deviceId': _currentUser?.primaryDeviceId ?? '',
-    }, SetOptions(merge: true));
+    };
 
-    debugPrint(
-      '📖 [UniversityService] Saved progress for file ${fileHash.substring(0, 12)}... '
-      '→ page $lastPage, scroll $scrollTop',
-    );
+    final progressId = '${fileHash}_$_userId';
+    final progressRef = _firestore
+        .collection('university_file_progress')
+        .doc(progressId);
+
+    try {
+      await progressRef.set(payload, SetOptions(merge: true));
+      debugPrint(
+        '📖 [UniversityService] Saved progress for file '
+        '${fileHash.substring(0, 12)}... → page $lastPage, scroll $scrollTop',
+      );
+    } catch (e) {
+      // The payload is queued exactly as it was going to be written, so the send
+      // that eventually goes up is the same write and not a reconstruction of it.
+      await _cache.queuePending(
+        type: _pendingProgress,
+        fileHash: fileHash,
+        payload: payload,
+      );
+      debugPrint(
+        '📴 [UniversityService] Offline: progress for '
+        '${fileHash.substring(0, 12)}... queued (page $lastPage). $e',
+      );
+    }
   }
 
-  /// Reads the reading progress from Firestore.
+  /// Reads the reading progress from Firestore, falling back to the queue.
   /// Returns a map with `lastPage` and `scrollTop`, or null if no progress exists.
+  ///
+  /// The fallback is what makes a file open at the right page while offline. The
+  /// queued row is this device's own last attempt, so it is the freshest answer
+  /// available — and on the next successful sync it is gone, replaced by the copy
+  /// in Firestore that the flush wrote.
   Future<Map<String, dynamic>?> getReadingProgress({
     required String fileHash,
   }) async {
@@ -978,26 +1075,53 @@ class UniversityService {
         .collection('university_file_progress')
         .doc(progressId);
 
-    final doc = await progressRef.get();
+    try {
+      final doc = await progressRef.get();
 
-    if (!doc.exists || doc.data() == null) {
+      if (!doc.exists || doc.data() == null) {
+        debugPrint(
+          '📖 [UniversityService] No saved progress for file '
+          '${fileHash.substring(0, 12)}...',
+        );
+        return await _queuedProgress(fileHash);
+      }
+
+      final data = doc.data()!;
       debugPrint(
-        '📖 [UniversityService] No saved progress for file '
-        '${fileHash.substring(0, 12)}...',
+        '📖 [UniversityService] Restored progress for file '
+        '${fileHash.substring(0, 12)}... '
+        '→ page ${data['lastPage']}, scroll ${data['scrollTop']}',
       );
-      return null;
+      return {
+        'lastPage': data['lastPage'] ?? 1,
+        'scrollTop': (data['scrollTop'] as num?)?.toDouble() ?? 0.0,
+      };
+    } catch (e) {
+      debugPrint(
+        '📴 [UniversityService] Reading progress for '
+        '${fileHash.substring(0, 12)}... failed, using the queued position: $e',
+      );
+      return _queuedProgress(fileHash);
     }
+  }
 
-    final data = doc.data()!;
-    debugPrint(
-      '📖 [UniversityService] Restored progress for file '
-      '${fileHash.substring(0, 12)}... '
-      '→ page ${data['lastPage']}, scroll ${data['scrollTop']}',
-    );
-    return {
-      'lastPage': data['lastPage'] ?? 1,
-      'scrollTop': (data['scrollTop'] as num?)?.toDouble() ?? 0.0,
-    };
+  /// The queued position for a file, or null when nothing is waiting for it.
+  Future<Map<String, dynamic>?> _queuedProgress(String fileHash) async {
+    for (final item in await _cache.pendingItems()) {
+      if (item.type == _pendingProgress && item.fileHash == fileHash) {
+        final payload = jsonDecode(item.payloadJson) as Map<String, dynamic>;
+        debugPrint(
+          '📴 [UniversityService] Restored offline progress for '
+          '${fileHash.substring(0, 12)}... '
+          '→ page ${payload['lastPage']}, scroll ${payload['scrollTop']}',
+        );
+        return {
+          'lastPage': payload['lastPage'] ?? 1,
+          'scrollTop': (payload['scrollTop'] as num?)?.toDouble() ?? 0.0,
+        };
+      }
+    }
+    return null;
   }
 
   /// Streams reading progress in real-time (for cross-device live sync).
@@ -1038,6 +1162,172 @@ class UniversityService {
   }
 
   // =========================================================================
+  // SECTION 5.5: OFFLINE-FIRST LIBRARY (ISAR IS THE READ LAYER)
+  // =========================================================================
+  // The rule this section exists to keep: Isar answers every read of the library
+  // and Firestore answers none of them. That is what lets the app open with no
+  // connection and show the reader their own library instead of an error.
+  //
+  // Two things still have to reach the network, and both are writes this device
+  // owns: the periodic fetch that refreshes the cache, and the queue of reading
+  // positions that could not go up. The timer that calls them lives in
+  // `AppProvider`, because that is what knows a user is signed in.
+
+  /// The queue's item kind for a reading position. A constant because it is
+  /// written into `PendingSyncItem.queueKey` as `progress:<hash>` and read back
+  /// out of the same column: a typo in one place would write a row the flush
+  /// never claims, and a position would sit in the queue for ever.
+  static const String _pendingProgress = 'progress';
+
+  /// How long the cache is trusted before another fetch is worth attempting.
+  /// Five minutes is the same interval the account monitor uses, and the reason
+  /// is the same: often enough that a change made on another device shows up
+  /// while the reader is still working, rare enough that a phone on a metered
+  /// connection is not asked to fetch a library every minute.
+  static const Duration librarySyncInterval = Duration(minutes: 5);
+
+  bool _isLibrarySyncRunning = false;
+
+  /// True while a library fetch is in flight, so two callers cannot start two.
+  bool get isLibrarySyncing => _isLibrarySyncRunning;
+
+  DateTime? _lastLibrarySyncAt;
+
+  /// Fetches every folder and every file this university holds into the cache.
+  ///
+  /// Folders first, then one file query per folder, because that is what
+  /// `university_files` is keyed by and a single query per university would pull
+  /// every file of every folder — including the ones this member cannot open.
+  /// A failure part-way through keeps what was already written: Isar writes as it
+  /// goes, so a half-finished sync leaves a half-fresh cache rather than an
+  /// empty one, which is the better of the two to show a reader.
+  Future<void> syncFoldersAndFiles() async {
+    if (!isReady) return;
+    if (_isLibrarySyncRunning) {
+      debugPrint('☁️ [UniversityService] A library sync is already running.');
+      return;
+    }
+    _isLibrarySyncRunning = true;
+    final universityId = _universityId;
+    try {
+      final folders = await getFolders();
+      await _cache.upsertFolders(folders, universityId: universityId);
+
+      var fileCount = 0;
+      for (final folder in folders) {
+        if (folder.isDeleted) continue;
+        final files = await getFilesInFolder(folder.id);
+        if (files.isEmpty) continue;
+        await _cache.upsertFiles(files, universityId: universityId);
+        fileCount += files.length;
+      }
+
+      _lastLibrarySyncAt = DateTime.now();
+      debugPrint(
+        '☁️ [UniversityService] Library cached: ${folders.length} folders, '
+        '$fileCount files.',
+      );
+    } finally {
+      _isLibrarySyncRunning = false;
+    }
+  }
+
+  /// The one call the app makes on launch and on every background tick: push
+  /// what is owed, then pull what is new.
+  ///
+  /// The order is not cosmetic. A queued position is the reader's *latest*
+  /// position, so it has to go up before a fetch can overwrite anything the
+  /// cache holds; and the flush has to be attempted whatever the fetch does,
+  /// because a sync that fails while the queue succeeds is still a successful
+  /// reconnect as far as the reader is concerned.
+  ///
+  /// Never throws. It is called from a timer, where an exception would be an
+  /// unhandled error printed once every five minutes with nothing in the app
+  /// able to act on it.
+  Future<void> ensureCached({bool force = false}) async {
+    if (!isReady) return;
+
+    try {
+      await flushPendingProgress();
+    } catch (e) {
+      debugPrint('⚠️ [UniversityService] Queue flush failed: $e');
+    }
+
+    final last = _lastLibrarySyncAt;
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < librarySyncInterval) {
+      return;
+    }
+
+    try {
+      await syncFoldersAndFiles();
+    } catch (e) {
+      // Offline is the expected case here, not the exceptional one: the cache
+      // is already in Isar and the reader never sees this.
+      debugPrint(
+        '📴 [UniversityService] Library sync failed, serving the cache: $e',
+      );
+    }
+  }
+
+  /// Runs one fetch immediately and reports whether it reached the server.
+  ///
+  /// The difference from [ensureCached] is that `ensureCached` is deliberately
+  /// quiet and rate-limited, which is right for a timer and wrong for a button.
+  /// A reader who taps "download now" needs an answer either way — silence would
+  /// leave them tapping again.
+  Future<bool> retryLibrarySync() async {
+    if (!isReady) return false;
+    await flushPendingProgress();
+    try {
+      await syncFoldersAndFiles();
+      return true;
+    } catch (e) {
+      debugPrint('📴 [UniversityService] Manual library retry failed: $e');
+      return false;
+    }
+  }
+
+  /// Sends every queued reading position and returns how many went up.
+  Future<int> flushPendingProgress() async {
+    if (!isReady) return 0;
+    return _cache.flushPending((item) async {
+      final payload =
+          jsonDecode(item.payloadJson) as Map<String, dynamic>;
+      await _firestore
+          .collection('university_file_progress')
+          .doc('${item.fileHash}_$_userId')
+          .set(payload, SetOptions(merge: true));
+      return true;
+    });
+  }
+
+  /// When this device last fetched the library from the server, or null if it
+  /// never has. Null is what lets the library screen say "not synced yet" instead
+  /// of "this folder is empty", which are different problems with different fixes.
+  Future<DateTime?> lastSyncedLibraryAt() async {
+    if (!isReady) return null;
+    return _cache.lastSyncedAt(_universityId);
+  }
+
+  /// How many writes are waiting to go up. Surfaced next to the library so a
+  /// position that has not reached the cloud yet is visible rather than implied.
+  Future<int> pendingSyncCount() => _cache.pendingCount();
+
+  /// Drops the offline copy of one university's library.
+  ///
+  /// Called when an account is kicked or removed: the rows belong to a person who
+  /// should no longer be able to read this device's copy of their university, and
+  /// a cache with no owner is exactly the thing a shared machine should not keep.
+  /// The pending queue is left alone on purpose — a reading position is the user's
+  /// own work, and dropping it would lose reading history over a logout.
+  Future<void> clearOfflineLibrary() async {
+    if (_universityId.isEmpty) return;
+    await _cache.clearForUniversity(_universityId);
+  }
+
+  // =========================================================================
   // SECTION 6: REORDER + UTILITY
   // =========================================================================
 
@@ -1068,6 +1358,15 @@ class UniversityService {
       );
     }
     await batch.commit();
+
+    // Both folder orders are written to the cache from the same list that was
+    // written to Firestore, so the reader's ordering matches the server's the
+    // moment the drag ends rather than after the next sync.
+    final ordered = [
+      for (var i = 0; i < folders.length; i++) folders[i].copyWith(sortOrder: i),
+    ];
+    await _cache.upsertFolders(ordered, universityId: _universityId);
+
     debugPrint(
       '📂 [UniversityService] Reordered folders (dragged=$draggedFolderId).',
     );
@@ -1099,6 +1398,12 @@ class UniversityService {
       });
     }
     await batch.commit();
+
+    final ordered = [
+      for (var i = 0; i < files.length; i++) files[i].copyWith(sortOrder: i),
+    ];
+    await _cache.upsertFiles(ordered, universityId: _universityId);
+
     debugPrint(
       '🗂️ [UniversityService] Reordered files in $folderId (dragged=$draggedFileId).',
     );
@@ -1128,6 +1433,14 @@ class UniversityService {
       'isDeleted': true,
     });
     await _bumpStats(fileDelta: -1);
+
+    // Flagged in the cache rather than removed, for the reason
+    // `deleteFolder` gives: the row is the only thing that still knows which
+    // folder and which storage path this file had.
+    await _cache.upsertFiles(
+      [file.copyWith(isDeleted: true)],
+      universityId: _universityId,
+    );
 
     debugPrint(
       '🗑️ [UniversityService] Deleted file ${file.id} ("${file.name}")',

@@ -71,7 +71,7 @@ USING (
 
 -- ================================================================
 -- POLICY: INSERT (Upload)
--- Only admins can upload files to their own university's path
+-- Only admins and developers can upload files to their own university's path
 -- ================================================================
 CREATE POLICY "Admins can upload PDFs to their university"
 ON storage.objects
@@ -80,14 +80,14 @@ WITH CHECK (
   bucket_id = 'university-pdfs'
   AND auth.role() = 'authenticated'
   AND storage.get_user_university_id() IS NOT NULL
-  AND storage.get_user_role() = 'admin'
+  AND storage.get_user_role() IN ('admin', 'developer')
   -- First path segment must match the admin's university
   AND SPLIT_PART(name, '/', 1) = storage.get_user_university_id()
 );
 
 -- ================================================================
 -- POLICY: DELETE
--- Only admins can delete files from their own university's path
+-- Only admins and developers can delete files from their own university's path
 -- ================================================================
 CREATE POLICY "Admins can delete PDFs from their university"
 ON storage.objects
@@ -96,14 +96,14 @@ USING (
   bucket_id = 'university-pdfs'
   AND auth.role() = 'authenticated'
   AND storage.get_user_university_id() IS NOT NULL
-  AND storage.get_user_role() = 'admin'
+  AND storage.get_user_role() IN ('admin', 'developer')
   -- First path segment must match the admin's university
   AND SPLIT_PART(name, '/', 1) = storage.get_user_university_id()
 );
 
 -- ================================================================
 -- POLICY: UPDATE
--- Only admins can update (e.g., rename) files in their university's path
+-- Only admins and developers can update (e.g., rename) files in their university's path
 -- ================================================================
 CREATE POLICY "Admins can update PDFs in their university"
 ON storage.objects
@@ -112,14 +112,14 @@ USING (
   bucket_id = 'university-pdfs'
   AND auth.role() = 'authenticated'
   AND storage.get_user_university_id() IS NOT NULL
-  AND storage.get_user_role() = 'admin'
+  AND storage.get_user_role() IN ('admin', 'developer')
   AND SPLIT_PART(name, '/', 1) = storage.get_user_university_id()
 )
 WITH CHECK (
   bucket_id = 'university-pdfs'
   AND auth.role() = 'authenticated'
   AND storage.get_user_university_id() IS NOT NULL
-  AND storage.get_user_role() = 'admin'
+  AND storage.get_user_role() IN ('admin', 'developer')
   AND SPLIT_PART(name, '/', 1) = storage.get_user_university_id()
 );
 

@@ -88,6 +88,12 @@ class FileManagerService extends ChangeNotifier {
         IsarBookmarkSchema,
         DeletedAnnotationSchema,
         ReadingDaySchema,
+        // The university library's offline copy. Opened in the same database as
+        // everything else so a cached folder and the local library sit in one
+        // transaction-free store that `Isar.open` hands out as one instance.
+        CachedUniversityFolderSchema,
+        CachedUniversityFileSchema,
+        PendingSyncItemSchema,
       ], directory: dbDir.path);
 
       _isInitialized = true;

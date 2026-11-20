@@ -1,5 +1,196 @@
 # Changelog
 
+## [2026-11-20] A promoted admin gets the library buttons without signing out
+
+### Changed
+- `lib/providers/app_state.dart`: auto-login re-reads `users/{uid}` after the live
+  Firebase session check, uses that fresh `AppUser` for every handover, pushes it
+  into `UniversityService`, and rewrites the cached user only when `role` or
+  `universityId` changed. A failed Firestore read falls back to the cached profile
+  so offline startup still works.
+- `lib/services/university_service.dart`: `init` refreshes the stored user when the
+  uid matches but `role` or `universityId` changed; the old same-uid early return
+  kept the promoted account's old role alive even after the provider rebuilt.
+- `lib/models/app_user.dart`: roles are trimmed and lower-cased on both Firestore
+  and cached-JSON load, so `Admin` or `admin ` no longer reads as a student.
+- `firestore.rules`: `university_files` and `university_videos` writes now use
+  `isManager()`, so `developer` matches the controls `AppUser.isAdmin` shows.
+- `supabase_setup.sql`: the `university-pdfs` INSERT/UPDATE/DELETE policies now
+  accept `admin` and `developer`; the changed SQL must be re-run in Supabase and
+  the rules redeployed in Firebase for this to take effect.
+
+### Why
+An account created as a student and later promoted to admin kept the old role in
+SharedPreferences. Auto-login adopted that cached profile without asking Firestore,
+so `isAdmin` stayed false and the upload/YouTube buttons never appeared until a
+fresh sign-in. A `developer` had the opposite mismatch: the UI allowed the buttons
+but the older rules still demanded exactly `admin`.
+
+### Not verified here
+The running app and the deployed Firebase/Supabase configurations were not
+available to this pass; only `flutter analyze --no-pub` was run. The promoted
+account and a developer account still need a real UI test after deploying the
+rules and SQL.
+
+## [2026-10-19] Windows printing crash: pdfium was shared, and `printing` destroyed it
+
+### Changed
+- `pubspec.yaml`: `printing` `^5.13.2` → `^5.15.1` and
+  `syncfusion_flutter_pdf` `^32.2.4` → `^35.1.40+1` (resolved 2026-10-19:
+  printing 5.15.1, syncfusion_flutter_pdf 35.1.40+1, pdf 3.13.1, xml 7.0.1).
+
+### Why
+The shell-verb fix above removed one crash but the app still died on
+"Print (Printer)": `print.log` stopped after
+`Sending directly to printer: Canon MF4010 Series UFRII LT`, never reached
+`directPrintPdf completed`, and left `pending_print.json` behind.
+
+The cause is a shared library. `printing_plugin.dll` imports `pdfium.dll` and the
+pdfrx stack (`pdfium_dart` 0.3.1 → `pdfium_flutter` → `DynamicLibrary.open('pdfium.dll')`)
+loads the same file. In `printing` 5.14.3, `windows/print_job.cpp` calls
+`FPDF_InitLibraryWithConfig` at the start of the job and **`FPDF_DestroyLibrary`
+at the end**, with `onCompleted` sent only *after* the destroy — so the process
+takes pdfrx's live library down with it, and the Dart future never completes.
+`printing` 5.15.0 moved both calls out of the per-job path and into the lifetime
+of the `Printing` object: `printing.cpp:32-51` keeps a process-wide
+`libraryRefCount` under a `std::mutex`, calls `FPDF_InitLibraryWithConfig` when
+the count goes 0 → 1, and calls `FPDF_DestroyLibrary` in the destructor when it
+returns to 0. The `Printing` instance is a member of `PrintingPlugin`
+(`printing_plugin.cpp`), so the destroy now happens at plugin teardown — app exit
+— and never while a job is running. That is the whole fix.
+
+Two limits worth knowing. The refcount counts only printing's own `Printing`
+objects, so pdfrx's use of the same `pdfium.dll` is **not** counted: the safety
+comes from the destroy no longer firing during the app's life, not from pdfrx
+being accounted for. And `printing-5.15.1/windows/print_job.cpp` still imports
+`FPDF_LoadMemDocument64` / `FPDF_RenderPage` / `FPDF_CloseDocument`, which is
+harmless. Consequence for verification: `FPDF_InitLibraryWithConfig` and
+`FPDF_DestroyLibrary` still appear in `printing_plugin.dll`'s import table, so
+grepping the built DLL for those symbol names says nothing about whether the fix
+is present — read `printing.cpp` instead. (An earlier pass of this entry claimed
+the calls were removed; they were not, they moved.)
+
+### Two pdfium builds, and which one wins
+`printing` still downloads its own pdfium (`build\windows\x64\pdfium-src\bin\pdfium.dll`,
+4,749,824 bytes, `CMakeCache.txt` → `PDFIUM_VERSION=5200`, `v106.0.5200.0`), while
+pdfrx uses `chromium/7811`. In the Debug output the winner is pdfrx's copy:
+`build\windows\x64\runner\Debug\pdfium.dll` (7,176,704 bytes) is **SHA-256
+identical** to `build\native_assets\windows\pdfium.dll`, and differs from
+`pdfium-src\bin\pdfium.dll`. So printing is a guest in pdfrx's library, which is
+exactly the case the 5.15.1 reference counting has to survive.
+
+Pinning `PDFIUM_VERSION` to `7811` in `windows/CMakeLists.txt` was tried and
+reverted: the value lives in `CMakeCache.txt`, so a non-FORCE `set(… CACHE …)` is
+ignored on an existing build directory (the cache re-read `5200`), and making it
+stick needs `FORCE` plus a forced re-download of the plugin's copy, for a file
+that does not reach the runner directory anyway. Revisit only if a clean build
+ever leaves the 5200 copy in the runner directory.
+
+### Constraint worth knowing
+`printing` 5.15.x needs `pdf ^3.13.0`, which needs `xml ^7.0.1`, while
+`syncfusion_flutter_pdf` 32.2.5 pins `xml ^6.5.0`; `flutter pub get` fails with a
+version-solving error until syncfusion is bumped to `^35.1.40+1`. There is no
+`printing` release that carries the pdfium fix while staying on `xml` 6.
+
+### Verification
+`flutter analyze --no-pub` → 0 errors on 2026-10-19, and the 176-issue set
+(163 info, 13 warning) is byte-identical to the pre-bump run, so the syncfusion
+major bump changed nothing that compiles or lints. Not yet exercised against a
+real printer.
+
+## [2026-10-19] Windows printing: the shell verb is gone, direct print only
+
+### Changed
+- `PrintService.executePrint` no longer writes `print_job_*.pdf` into
+  `%TEMP%\studyflowpdf_print_diagnostics` and no longer calls
+  `Start-Process -Verb Print`. The Windows branch is gone; every platform now
+  takes the explicit-printer path (`Printing.directPrintPdf`, printers from
+  `Printing.listPrinters`, default first). The `layoutPdf` fallback is kept for
+  non-Windows only.
+
+### Why
+`HKCR\Applications\StudyFlowPDF.exe\shell` and `HKCR\StudyFlowPDF\shell` hold
+`open` and nothing else — no `print` verb, and no
+`SystemFileAssociations\.pdf\print` either. `-Verb Print` therefore always
+failed, and the old fallback opened the temp PDF in the default handler, which
+**is** this app: it relaunched itself mid-print, the second instance forwarded
+the temp path over the single-instance port (lib/main.dart:79), and the running
+instance called `loadPdfFromPath` on it (lib/providers/app_state.dart:2943)
+while the print was in flight and the viewer unmounted. That path imports the
+file into Isar Quick Access as a side effect, which is why the temp folder had
+four permanent `print_job_*.pdf` files.
+
+`Printing.layoutPdf` is also unsafe on Windows — its native side calls
+`PrintDlg` (`printing-5.14.3/windows/print_job.cpp:134`), which is the dialog
+the March report blamed. `directPrintPdf` with a non-empty printer name skips
+that branch and goes straight to `CreateDC("WINSPOOL", printer, ...)`
+(print_job.cpp:149). A real printer name is now required and an empty one
+throws instead of silently falling back to the dialog.
+
+### Failed attempt worth not repeating
+Fixing this by registering a `print` verb for `.pdf` only moves the problem:
+the handler would still be this app, so Windows would ask it to print a file it
+can only render by loading it. Do not route printing back through file
+associations. Also do not "fall back to the default viewer" when a print verb
+fails — on a self-associated `.pdf` that fallback is a relaunch.
+
+### Verification
+`flutter analyze --no-pub` → 0 errors (176 infos/warnings, none in
+`print_service.dart`), 2026-10-19. Not yet exercised against a real printer:
+`Printing.directPrintPdf` is silent by construction, but the job has not been
+sent to hardware in this session.
+
+## [2026-10-15] A Vite web front-end for the university library (`site/`)
+
+### Added
+- `site/` — a static, Arabic-first web reader for the university library:
+  login, folder browse, file list, YouTube links, and an in-page PDF viewer
+  (pdf.js, lazy chunk). Vite + TypeScript, **no framework and no Firebase
+  SDK**: Auth and Firestore run over their REST endpoints with plain `fetch`,
+  so `tsc --noEmit && vite build` produces an first-paint bundle of 13.4 kB JS
+  + 9.7 kB CSS (5.4 + 2.6 kB gzip; build of 2026-10-15, 21 modules), with
+  pdf.js (437 kB / 132 kB gzip + 1.26 MB worker) loaded only on a `#/file/`
+  route. Same data contracts as the app: `university_folders` /
+  `university_files` / `university_videos` queries mirror
+  `lib/services/university_service.dart`, and the PDF URLs are the same
+  public-bucket `getPublicUrl()` shape (supabase_setup.sql:11).
+
+### Decision (cheap to reverse, expensive to get wrong)
+- The web session **reads** `users/{uid}` (banned/university checks, the app's
+  own wording) and never writes it — in particular it never touches
+  `primaryDeviceFingerprint`, so the desktop app's zero-tolerance device
+  binding (lib/services/auth_service.dart:146) neither sees nor is triggered
+  by a browser login. Enforcing fingerprint checks on the web is impossible
+  anyway; leaving them app-side keeps one authority for that policy.
+
+### Verification
+- `npx tsc --noEmit` → clean; `npx vite build` → 21 modules, built 403 ms,
+  sizes above. Not exercised in a browser in this session — `npm run dev` is
+  the next step.
+
+### Follow-up (same day): readable text, native-viewer toggle, annotations overlay
+- **Fragmented text**: the file inspected (`DSP.1-ok.pdf`, 18 pages) embeds
+  13 fonts but ships non-embedded `TimesNewRomanPSMT`/`-Bold`, and pdf.js was
+  never given `standardFontDataUrl` — glyph advances then come from a
+  substitute with different metrics, which reads as broken letters (Arabic
+  included, since shaping is done by the embedded subset only). The viewer
+  now loads `pdfjs-dist/standard_fonts` (copied to `site/public/`,
+  16 files / 0.76 MB) and sets `useSystemFonts: true`.
+- **Native-viewer toggle**: a toolbar button swaps the pdf.js canvas for an
+  iframe of the same public URL — PDFium shapes Arabic and lays out missing
+  fonts with correct metrics, and it draws the PDF's own annotation objects.
+  Chosen over Adobe PDF Embed to keep the site dependency-free.
+- **App notes and drawings** are NOT inside the PDF: they live in
+  `sync_sessions/{code}/annotations/{fileHash}.data[]`
+  (lib/services/sync_service.dart:906) with coordinates in PDF points
+  (lib/widgets/pdf_viewer_widget_overlay.dart:170). The site finds a file's
+  sessions by one `fileHash` equality query (rules sections 8–9 allow any
+  signed-in read), merges items by id, and renders them as a read-only SVG
+  overlay per page — pen/highlight/rectangle/circle/arrow paths, rect
+  highlights, comment bubbles via `foreignObject`.
+  - Not reachable: annotations the app never synced to a session (they exist
+    only in that device's Isar), and `attachedMediaUrl` images (skipped v1).
+
 ## [2026-10-04] v2.0.0 went out, and the background-redirect trap that stopped the first attempt
 
 ### Released

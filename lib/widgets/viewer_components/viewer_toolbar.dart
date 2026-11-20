@@ -23,6 +23,7 @@ class StudyFlowToolbar extends StatefulWidget {
   final VoidCallback onToggleSplitMode;
   final VoidCallback onSyncPressed;
   final bool isSyncing;
+  final VoidCallback onPrintPressed;
 
   /// Helper: returns the icon for a given tool type.
   static IconData iconForTool(ToolType tool) {
@@ -57,6 +58,7 @@ class StudyFlowToolbar extends StatefulWidget {
     required this.onToggleSplitMode,
     required this.onSyncPressed,
     required this.isSyncing,
+    required this.onPrintPressed,
   });
 
   @override
@@ -595,6 +597,19 @@ class _StudyFlowToolbarState extends State<StudyFlowToolbar> {
                               ),
                       ),
                     ],
+
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'طباعة المستند (Ctrl+Shift+P)',
+                      onPressed: widget.activePdf == null
+                          ? null
+                          : widget.onPrintPressed,
+                      icon: Icon(
+                        LucideIcons.printer,
+                        color: iconMuted,
+                        size: 20,
+                      ),
+                    ),
 
                     const SizedBox(width: 8),
                     Container(width: 1, height: 28, color: separatorColor),

@@ -49,6 +49,10 @@ class _FolderViewScreenState extends State<FolderViewScreen> {
   bool _isLoading = true;
   String? _error;
 
+  /// True when this device has never fetched the library, so an empty list means
+  /// "not downloaded yet" rather than "this folder has nothing in it".
+  bool _neverSynced = false;
+
   /// Tracks which files are currently being downloaded (by fileHash).
   final Set<String> _downloadingFiles = {};
 
@@ -59,6 +63,16 @@ class _FolderViewScreenState extends State<FolderViewScreen> {
   }
 
   Future<void> _initFiles() async {
+    // The file list is served from Isar, so a folder reached with no connection
+    // still lists. If this device has never fetched the library, say that rather
+    // than drawing "this folder is empty", which is what the absence of a first
+    // sync otherwise looks like.
+    unawaited(
+      _universityService.lastSyncedLibraryAt().then((syncedAt) {
+        if (mounted) setState(() => _neverSynced = syncedAt == null);
+      }),
+    );
+
     try {
       _fileSub = _universityService
           .streamFilesInFolder(widget.folder.id)
@@ -377,6 +391,48 @@ class _FolderViewScreenState extends State<FolderViewScreen> {
     }
 
     if (_files.isEmpty && _videos.isEmpty) {
+      // "Not downloaded yet" and "this folder is empty" are different facts and
+      // the reader needs the right one: the first is fixed by connecting, the
+      // second by an upload, and telling a student their course material is gone
+      // because their laptop was on a train would be worse than either.
+      if (_neverSynced) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.cloudOff,
+                  size: 44,
+                  color: isDarkMode ? Colors.grey[600] : Colors.grey[400],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'لم تُحمَّل محتويات هذا المجلد على هذا الجهاز بعد',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isDarkMode ? Colors.white : Colors.black87,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'اتصل بالإنترنت مرة واحدة لتحميلها، '
+                  'وستتوفر بعدها دون اتصال.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDarkMode
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,

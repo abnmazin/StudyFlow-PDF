@@ -131,10 +131,20 @@ Timer? _timer;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _timer?.cancel();
+      // `count` is captured rather than read again inside the callback. Reading
+      // it there means going through `_quotes`, and in production that is a
+      // `context.watch` — from a timer, which is outside the widget tree, so
+      // provider throws 'Tried to listen to a value exposed with provider' and
+      // the rotation dies on its first turn. A list that changed meanwhile has
+      // already come through `build` and re-armed this same timer, so the
+      // captured count is still the one worth rotating over.
       _timer = Timer(kQuoteHold, () {
         if (!mounted) return;
         setState(() => _index++);
-        _syncRotation(_rotatingCount);
+        // Nothing is armed while this runs, so `_armedFor` is dropped and
+        // `_syncRotation` takes its re-arming path for the captured count.
+        _armedFor = -1;
+        _syncRotation(count);
       });
     });
 }

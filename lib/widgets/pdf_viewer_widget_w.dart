@@ -730,6 +730,22 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
       animation: Listenable.merge([FocusManager.instance, app]),
       builder: (context, _) {
         final selectedFloatingTool = _floatingToolbarSelectedTool;
+        // The dashboard and a folder's announcements share the main slot with the
+        // viewer, and neither has a right panel or a drawing bar, so both are
+        // closed on the way out instead of being left hanging over the page. The
+        // flags live in this State, so they are cleared here rather than in the
+        // provider, and they are assigned rather than `setState`d: this build is
+        // already running and reads them further down, so the panel and the bar
+        // collapse in the same frame instead of flashing over the dashboard for
+        // one. `_isPointerOverAiChat` rides along with the panel, the pair
+        // `onToggleRightPanel` clears together; the floating bar's selected tool
+        // is deliberately kept, the same choice `onFloatingToolbarToggle` makes
+        // when it closes, so the rail still shows the last drawing tool.
+        if (pdf == null) {
+          _isRightPanelOpen = false;
+          _isPointerOverAiChat = false;
+          _isFloatingToolbarOpen = false;
+        }
         // Viewer chrome is meaningless on the home page, where no document is
         // open, so it steps aside and the dashboard gets the whole area.
         // Phones deliberately keep it: their menu button is the only route to
@@ -753,6 +769,14 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
                   ): () => _runShortcut(
                     () => _activateTool(ToolType.pen),
                     ignoreTyping: false,
+                  ),
+                  const SingleActivator(
+                    LogicalKeyboardKey.keyP,
+                    control: true,
+                    shift: true,
+                  ): () => _runShortcut(
+                    () => _showPrintDialog(pdf),
+                    ignoreTyping: true,
                   ),
                   // Ctrl+H → Highlight tool
                   const SingleActivator(
@@ -909,6 +933,7 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
                       _forcePdfRelayout();
                     },
                     onSyncPressed: _syncNow,
+                    onPrintPressed: () => _showPrintDialog(pdf!),
                   ),
                 ),
                 // 2. Main Content Area (Viewer + Right Panel)

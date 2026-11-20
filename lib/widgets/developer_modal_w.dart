@@ -494,7 +494,7 @@ class _DeveloperModalState extends State<DeveloperModal>
                   // ~272px the modal leaves at its `dialogWidth` cap.
                   Flexible(
                     child: Text(
-                      'تطبيق مصمم خصيصاً للبيت',
+                      'التطبيق مصمم خصيصاً للبيت',
                       style: TextStyle(
                         fontSize: 12,
                         color: Color(0xFFE2E8F0),

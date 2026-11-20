@@ -133,6 +133,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _connectivitySub?.cancel();
     _stopKickListener();
     _stopUserMonitor();
+    _stopLibrarySync();
     _syncDebounce?.cancel();
     _disposeTimetable();
     _disposeQuotes();
@@ -202,6 +203,9 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   List<ActionRecord> _redoHistory = [];
   StreamSubscription? _kickSub;
   Timer? _userMonitorTimer;
+
+  /// Drives `UniversityService.ensureCached()` on launch and every five minutes.
+  Timer? _librarySyncTimer;
   String? _forcedLogoutReason;
   bool _isGlobalLogout = false;
   bool _isKicked = false;
@@ -263,23 +267,43 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // AI & Models
+  //
+  // These are live API ids, not labels: Google and Groq retire models without
+  // asking, and the retired id keeps failing on every request the model list is
+  // still supposed to serve. `gemini-2.5-flash`, `llama-3.3-70b-versatile`,
+  // `llama-3.1-8b-instant` and `mixtral-8x7b-32768` were all rejected in one
+  // session (404/400 decommissioned), so the lists below were rebuilt from the
+  // providers' own model endpoints — the same place to check before editing.
   static const List<String> geminiModelsList = [
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
   ];
   static const List<String> groqModelsList = [
-    'llama-3.3-70b-versatile',
-    'llama-3.1-8b-instant',
-    'mixtral-8x7b-32768',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'qwen/qwen3.8-27b',
   ];
   static const List<String> mcpModelsList = [
     'gemini-2.5 (personal)',
     'gemini-2.0 (personal)',
   ];
 
+  /// Maps a stored model id onto the list the app can actually call.
+  ///
+  /// A saved id outlives the model it names: the settings dropdown is the only
+  /// writer, so a value persisted before a retirement is never revalidated and
+  /// every request keeps sending a model the provider has already switched off.
+  /// The list order is the fallback order, so an unknown id becomes the first
+  /// entry rather than the previous default.
+  static String resolveModel(String? stored, List<String> allowed) {
+    if (allowed.isEmpty) return stored ?? '';
+    if (stored != null && allowed.contains(stored)) return stored;
+    return allowed.first;
+  }
+
   String _aiProvider = 'groq';
-  String _geminiModel = 'gemini-2.5-flash';
-  String _groqModel = 'llama-3.3-70b-versatile';
+  String _geminiModel = 'gemini-3.8-flash';
+  String _groqModel = 'openai/gpt-oss-120b';
   String _mcpModel = 'gemini-2.5 (personal)';
   String _geminiApiKey = '';
   String _groqApiKey = '';
@@ -1179,6 +1203,45 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _userMonitorTimer = null;
   }
 
+  /// Keeps the offline university library fresh and the progress queue moving.
+  ///
+  /// A timer rather than a connectivity listener because on Windows the listener
+  /// never fires: `connectivity_plus` 6.x needs the Network List Manager, which
+  /// needs a manifest entry this app does not have, so `_initConnectivity` skips
+  /// it for `Platform.isWindows`. A listener that cannot fire would look like it
+  /// worked and silently never sync. This asks the network directly instead, and
+  /// a failure is the offline case that the service already handles without
+  /// throwing.
+  void _startLibrarySync() {
+    _librarySyncTimer?.cancel();
+
+    // The first call goes out immediately: the cache was written by the last
+    // run of the app, and whatever a colleague uploaded in the meantime is
+    // exactly what the reader is missing.
+    unawaited(_tickLibrarySync());
+
+    _librarySyncTimer = Timer.periodic(
+      UniversityService.librarySyncInterval,
+      (_) => unawaited(_tickLibrarySync()),
+    );
+  }
+
+  Future<void> _tickLibrarySync() async {
+    try {
+      await UniversityService().ensureCached();
+    } catch (e) {
+      // Deliberately silent beyond this line. A tick that throws means the
+      // device is offline, which is the normal state of a laptop on a train and
+      // not something the reader needs to be told about five times a minute.
+      debugPrint('📴 [AppProvider] Library sync tick failed: $e');
+    }
+  }
+
+  void _stopLibrarySync() {
+    _librarySyncTimer?.cancel();
+    _librarySyncTimer = null;
+  }
+
   void toggleSettings(bool open) {
     _isSettingsOpen = open;
     _notify();
@@ -1187,6 +1250,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   void setCurrentUser(AppUser user) {
     _currentUser = user;
     _startUserMonitor(user.uid);
+    _startLibrarySync();
     _saveState(); // PERSISTENT LOGIN: Save user on set
 
     if (user.isLecturer) {
@@ -1342,6 +1406,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _sessionJoinLocked = false;
     _stopKickListener();
     _stopUserMonitor();
+    // The library tick has no user to work for, and `UniversityService` keeps its
+    // own `_universityId` from the last session, so a timer left running would
+    // keep fetching the previous account's university on a signed-out machine.
+    _stopLibrarySync();
     _saveState();
     _updateImageCacheGovernance();
     _notify();
@@ -1451,6 +1519,10 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
     _sessionJoinLocked = false;
     _stopKickListener();
     _stopUserMonitor(); // Also stop monitoring the deleted account
+    // A kicked account has no business keeping its library ticking either, and its
+    // cached rows should not outlive its access — this is the shared-machine case.
+    _stopLibrarySync();
+    unawaited(UniversityService().clearOfflineLibrary());
 
     // Account check specific: If account deleted, wipe user
     if (reason.contains('النظام')) {
@@ -1785,7 +1857,34 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             );
             await prefs.remove(_prefsKeyUser);
           } else {
-            _currentUser = restored;
+            AppUser profile = restored;
+            try {
+              final doc = await FirebaseFirestore.instance
+                  .collection('users')
+                  .doc(live.uid)
+                  .get();
+              if (doc.exists && doc.data() != null) {
+                profile = AppUser.fromFirestore(doc.id, doc.data()!);
+              }
+            } catch (e) {
+              debugPrint(
+                '⚠️ Auto-Login: profile refresh failed, using cached '
+                'profile: $e',
+              );
+            }
+            if (profile.uid != restored.uid) profile = restored;
+
+            final roleChanged = profile.role != restored.role ||
+                profile.universityId != restored.universityId;
+            _currentUser = profile;
+            UniversityService().updateUser(profile);
+            if (roleChanged) {
+              await prefs.setString(
+                _prefsKeyUser,
+                jsonEncode(profile.toJson()),
+              );
+            }
+
             // Reached without [setCurrentUser], which is the only other caller
             // of the handover: this path adopts a session that was already
             // persisted, so it has to perform it itself. Without it the stream is
@@ -1793,14 +1892,17 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
             // ever — and the service kept no user, so its very first write failed
             // with "يجب تسجيل الدخول أولاً" while the app was demonstrably signed
             // in. One method for both paths is what stops them drifting apart.
-            _beginTimetableSession(restored);
+            _beginTimetableSession(profile);
             // The quote panel rides on the same handover rather than opening its
             // own subscription later: the admin's right-click calls
             // `ensureQuotesWatched`, which would otherwise start a stream with no
             // user in the service — the same failure this paragraph describes,
             // one list over.
-            _beginQuotesSession(restored);
-            debugPrint('✅ Auto-Login: Loaded user ${_currentUser?.username}');
+            _beginQuotesSession(profile);
+            debugPrint(
+              '✅ Auto-Login: Loaded user ${_currentUser?.username} '
+              '(role=${profile.role})',
+            );
           }
         } catch (e) {
           debugPrint('⚠️ Error decoding user session: $e');
@@ -1819,10 +1921,16 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
       // Load dark mode preference
       _isDarkMode = prefs.getBool(_prefsKeyDarkMode) ?? true;
       _aiProvider = prefs.getString(_prefsKeyAiProvider) ?? 'groq';
-      _geminiModel =
-          prefs.getString(_prefsKeyGeminiModel) ?? 'gemini-2.5-flash';
-      _groqModel =
-          prefs.getString(_prefsKeyGroqModel) ?? 'llama-3.3-70b-versatile';
+      // Sanitised on the way in, not at request time: the id may name a model
+      // the provider has retired since the user last picked it.
+      _geminiModel = resolveModel(
+        prefs.getString(_prefsKeyGeminiModel),
+        geminiModelsList,
+      );
+      _groqModel = resolveModel(
+        prefs.getString(_prefsKeyGroqModel),
+        groqModelsList,
+      );
       _mcpModel = prefs.getString(_prefsKeyMcpModel) ?? 'gemini-2.5 (personal)';
       _geminiApiKey = prefs.getString(_prefsKeyGeminiApiKey) ?? '';
       _groqApiKey = prefs.getString(_prefsKeyGroqApiKey) ?? '';

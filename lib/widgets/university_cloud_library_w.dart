@@ -50,6 +50,14 @@ class _UniversityCloudLibraryWidgetState
   bool _isLoading = true;
   String? _error;
 
+  /// True when this device has never fetched the library.
+  ///
+  /// The folder list comes from Isar now, so an empty screen has two causes with
+  /// opposite meanings: the university has no folders, or nothing has been
+  /// downloaded to this machine. Rendering "your university has no folders" for
+  /// the second one would be a lie the student would believe.
+  bool _neverSynced = false;
+
   @override
   void initState() {
     super.initState();
@@ -68,6 +76,17 @@ class _UniversityCloudLibraryWidgetState
       if (widget.user.isLecturer) {
         unawaited(_universityService.backfillSyncCodes());
       }
+
+      // Fetch before subscribing, so the first frame of an offline launch is
+      // already the cached library rather than an empty list that a moment later
+      // fills itself in. The subscribe order matters: the stream fires with the
+      // rows it finds at that moment, and a subscription made first would briefly
+      // paint an empty folder list.
+      unawaited(_universityService.ensureCached(force: true));
+
+      final syncedAt = await _universityService.lastSyncedLibraryAt();
+      if (mounted) setState(() => _neverSynced = syncedAt == null);
+
       _folderSub = _universityService.streamFolders().listen(
         (folders) {
           if (mounted) {
@@ -382,6 +401,8 @@ class _UniversityCloudLibraryWidgetState
           )
         else if (_error != null)
           _buildError(isDarkMode)
+        else if (_folders.isEmpty && _neverSynced)
+          _buildNotDownloaded(isDarkMode)
         else if (_folders.isEmpty)
           _buildEmpty(isDarkMode)
         else
@@ -419,6 +440,76 @@ class _UniversityCloudLibraryWidgetState
         ],
       ),
     );
+  }
+
+  /// Shown when the cache is empty because the library was never fetched, as
+  /// opposed to a university that genuinely has no folders yet.
+  Widget _buildNotDownloaded(bool isDarkMode) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+      decoration: BoxDecoration(
+        color: isDarkMode
+            ? const Color(0xFF1E293B).withOpacity(0.5)
+            : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDarkMode ? Colors.white10 : Colors.black12,
+        ),
+      ),
+      child: Column(
+        children: [
+          Icon(
+            LucideIcons.cloudOff,
+            size: 40,
+            color: (isDarkMode ? Colors.white : Colors.black87).withOpacity(
+              0.4,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'لم تُحمَّل المكتبة الجامعية على هذا الجهاز بعد',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: isDarkMode ? Colors.white : Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'اتصل بالإنترنت مرة واحدة لتحميل المجلدات، '
+            'وستبقى متاحة على هذا الجهاز دون اتصال بعدها.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: isDarkMode ? Colors.white70 : Colors.black54,
+            ),
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: () => unawaited(_retryDownload()),
+            icon: const Icon(LucideIcons.refreshCw, size: 16),
+            label: const Text('تحميل الآن'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A manual retry forces the fetch past the five-minute guard, which is the
+  /// whole reason this button exists: the reader has just decided it matters now.
+  Future<void> _retryDownload() async {
+    setState(() => _isLoading = true);
+    final reached = await _universityService.retryLibrarySync();
+    if (!mounted) return;
+    setState(() {
+      // Only a successful fetch clears the flag: leaving it set on a failure is
+      // what keeps the message on screen, so the reader is not told the library
+      // is on its way while it is not.
+      _neverSynced = !reached;
+      _isLoading = false;
+      _error = reached ? null : 'تعذر الوصول إلى الخادم. تحقّق من الاتصال وحاول مجدداً.';
+    });
   }
 
   Widget _buildEmpty(bool isDarkMode) {
@@ -647,10 +738,28 @@ class _FolderDetailScreenState extends State<_FolderDetailScreen> {
   String? _uploadError;
   bool _uploadSuccess = false;
 
+  /// True when this device has never reached the server for this library.
+  ///
+  /// The listing is served from Isar now, so an empty folder has two very
+  /// different causes: it is genuinely empty, or nothing has been fetched yet.
+  /// Showing "no files" for the second case would tell a student their course
+  /// material is missing, so the two are told apart and only the real one gets
+  /// the empty-folder message.
+  bool _neverSynced = false;
+
   @override
   void initState() {
     super.initState();
     _startStream();
+    unawaited(_checkCachedBefore());
+  }
+
+  Future<void> _checkCachedBefore() async {
+    final service = widget.universityService;
+    if (!service.isReady) return;
+    final syncedAt = await service.lastSyncedLibraryAt();
+    if (!mounted) return;
+    setState(() => _neverSynced = syncedAt == null);
   }
 
   /// Marks which library files already exist on disk. A file that is present
@@ -755,10 +864,20 @@ class _FolderDetailScreenState extends State<_FolderDetailScreen> {
       // download that mostly did not happen is noise.
     } catch (e) {
       if (mounted) {
+        // The message depends on what failed, because the reader's next move
+        // does. A file with no copy on disk was never reachable offline, so
+        // there is nothing for the failure to have lost; saying so is more use
+        // than passing the raw exception, which is a socket message in English
+        // inside an Arabic UI.
+        final offlineUnavailable = !_cachedHashes.contains(hash);
+        final message = offlineUnavailable
+            ? 'الملف غير محمّل على هذا الجهاز. اتصل بالإنترنت مرة واحدة لتحميله، '
+                  'وستفتحه بعدها دون اتصال.'
+            : 'فشل فتح الملف: $e';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('❌ فشل التحميل: $e'),
-            backgroundColor: Colors.red,
+            content: Text(message),
+            backgroundColor: offlineUnavailable ? Colors.orange : Colors.red,
           ),
         );
       }
@@ -1119,6 +1238,50 @@ class _FolderDetailScreenState extends State<_FolderDetailScreen> {
       );
     }
     if (_files.isEmpty && _videos.isEmpty) {
+      // An empty folder and a folder this device has never downloaded are not
+      // the same thing, and saying so is the difference between "your material
+      // is gone" and "connect once and it will be here". The video stream is
+      // still Firestore, so a synced folder with no cached files but no videos
+      // either is a genuinely empty folder.
+      if (_neverSynced) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.cloudOff,
+                  size: 44,
+                  color: textMuted.withOpacity(0.4),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'لم تُحمَّل المكتبة على هذا الجهاز بعد',
+                  style: TextStyle(
+                    color: textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'اتصل بالإنترنت مرة واحدة لتحميل محتويات المجلد، '
+                  'وستتوفر بعدها دون اتصال.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: textMuted, fontSize: 12),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () =>
+                      unawaited(widget.universityService.retryLibrarySync()),
+                  icon: const Icon(LucideIcons.refreshCw, size: 16),
+                  label: const Text('محاولة التحميل'),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,

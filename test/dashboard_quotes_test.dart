@@ -158,6 +158,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the rotation keeps turning past the first page', (tester) async {
+    // One turn is not proof of a rotation: the panel has to re-arm itself from
+    // inside the timer callback, and it may only do that from a count it already
+    // holds. Asking the provider for a fresh one there is what threw 'Tried to
+    // listen to a value exposed with provider', and the way it fails is quiet —
+    // a card that stops changing after a single page, with no error to grep for.
+    await pumpPanel(
+      tester,
+      quotes: [QuoteFixture.short, QuoteFixture.maximum],
+    );
+
+    await tester.pump(kQuoteHold + kQuoteFadeDuration);
+    expect(find.text(QuoteFixture.maximum.text), findsOneWidget);
+
+    await tester.pump(kQuoteHold + kQuoteFadeDuration);
+    expect(
+      find.text(QuoteFixture.short.text),
+      findsOneWidget,
+      reason: 'the panel must re-arm itself, not stop after one page',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an empty list says so instead of inventing a quotation', (
     tester,
   ) async {

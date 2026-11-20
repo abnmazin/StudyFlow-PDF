@@ -5,9 +5,29 @@ with annotation and sync, a university cloud library, and floating mini-apps.
 Arabic is the primary locale, so the widget tree runs right-to-left.
 
 This file is the law, and it is kept short on purpose. The detail lives in
-`.clinerules/` (one topic per file, loaded automatically) and in `docs/AGENTS.md`
-— the deep handbook for build, boot, services and gotchas, which is **not**
-loaded automatically, so read it when a task touches those.
+`.clinerules/` (one topic per file) and in `docs/AGENTS.md` — the deep
+handbook for build, boot, services and gotchas. Neither is loaded
+automatically for everyone: `AGENTS.md` itself is what Cline, OpenCode, Claude
+Code and Cursor read on their own, but `.clinerules/` is Cline-only. An agent
+that trusts the word "automatic" here works against this project's rules without
+having seen them, so read the next section before starting anything.
+
+## Non-Cline agents: read `.clinerules/` yourself
+
+`.clinerules/` is Cline-specific and is **not** loaded automatically by
+OpenCode, Claude Code, Cursor, Aider or any other agent. If you are not
+Cline, read these files before starting any task — they are the working
+rules for this repository, not optional reading:
+
+- `.clinerules/workflow.md` — the routine around an edit, questions to ask, reporting shape
+- `.clinerules/style.md` — comment style, colour/size constants, RTL rules
+- `.clinerules/testing.md` — when a test is the right answer, how tests are written here
+- `.clinerules/docs.md` — when to write `docs/changelog.md` and `docs/architecture_map.md`
+- `.clinerules/graphify.md` — the code knowledge graph protocol
+
+`docs/AGENTS.md` is a deeper handbook (build, boot, services, schema, gotchas) and
+is also not loaded automatically — read it when the task touches build, boot,
+services or the database.
 
 ## The four rules that matter most
 
@@ -59,11 +79,11 @@ re-run after a kill. Details and the reporting shape: `.clinerules/workflow.md`.
 
 | Topic | File | Loaded automatically |
 |---|---|---|
-| Graph-first retrieval, coverage limits | `.clinerules/graphify.md` | yes |
-| Routine, when to ask, token rules, reporting shape | `.clinerules/workflow.md` | yes |
-| How tests are written here, when not to write one | `.clinerules/testing.md` | yes |
-| Comments, palette, shared constants, RTL | `.clinerules/style.md` | yes |
-| When the memory files get updated | `.clinerules/docs.md` | yes |
+| Graph-first retrieval, coverage limits | `.clinerules/graphify.md` | Cline only — read it |
+| Routine, when to ask, token rules, reporting shape | `.clinerules/workflow.md` | Cline only — read it |
+| How tests are written here, when not to write one | `.clinerules/testing.md` | Cline only — read it |
+| Comments, palette, shared constants, RTL | `.clinerules/style.md` | Cline only — read it |
+| When the memory files get updated | `.clinerules/docs.md` | Cline only — read it |
 | Build, boot, services, Firestore, gotchas | `docs/AGENTS.md` | no — read it |
 | Architecture and phase history | `docs/architecture_map.md` | no |
 | What changed, what failed | `docs/changelog.md` | no |

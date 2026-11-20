@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart'; // هذا السطر سيحل مشكلة الـ U
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
+import 'package:pdfrx/pdfrx.dart' show PdfrxEntryFunctions;
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
 import '../models/print_settings.dart';
@@ -42,21 +43,6 @@ class PrintService {
     if (await _pendingMarker.exists()) {
       await _pendingMarker.delete();
     }
-  }
-
-  static Future<bool> _tryWindowsShellPrint(String filePath) async {
-    final escapedPath = filePath.replaceAll("'", "''");
-    final result = await Process.run('powershell', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      "Start-Process -FilePath '$escapedPath' -Verb Print",
-    ]);
-    return result.exitCode == 0;
-  }
-
-  static Future<void> _openFileInWindowsDefaultApp(String filePath) async {
-    await Process.start('explorer.exe', [filePath]);
   }
 
   static String get diagnosticsLogPath => _diagnosticsLog.path;
@@ -177,41 +163,15 @@ class PrintService {
         enabled: settings.enableDiagnostics,
       );
     } else {
-      if (Platform.isWindows) {
-        await logTiming('windows safe-print path selected');
-
-        final tempPath =
-            '${_diagnosticsDir.path}${Platform.pathSeparator}print_job_${DateTime.now().millisecondsSinceEpoch}.pdf';
-        await File(tempPath).writeAsBytes(processedBytes, flush: true);
-        await logTiming('windows temp PDF written: $tempPath');
-
-        final printed = await _tryWindowsShellPrint(tempPath);
-        if (printed) {
-          await _diagWrite(
-            'Windows shell print dispatched successfully for $tempPath',
-            enabled: settings.enableDiagnostics,
-          );
-          await logTiming('windows shell print dispatched');
-        } else {
-          await _diagWrite(
-            'Windows shell print verb failed, opening file in default viewer: $tempPath',
-            enabled: settings.enableDiagnostics,
-          );
-          await logTiming('windows shell print failed; opening file');
-          await _openFileInWindowsDefaultApp(tempPath);
-        }
-
-        await _clearPendingMarker();
-        sw.stop();
-        await logTiming('end executePrint total=${sw.elapsedMilliseconds}ms');
-        await _diagWrite(
-          'END executePrint totalElapsedMs=${sw.elapsedMilliseconds}',
-          enabled: settings.enableDiagnostics,
-        );
-        return;
-      }
-
-      // 1. تسجيل العملية في سجل التشخيص
+      // Windows history: this branch used to write a temp PDF and run
+      // `Start-Process -Verb Print`. No `print` verb exists for `.pdf` on this
+      // machine (the installer registers `open` only), so that command always
+      // failed and the fallback opened the temp file in the default handler —
+      // which is this app. It relaunched itself mid-print and pushed the temp
+      // print PDF back through the single-instance port into a print that was
+      // already running, which is what closed the app with a white screen.
+      // `Printing.layoutPdf` is also unsafe here: its native side calls
+      // PrintDlg. Only the explicit-printer path below may run on Windows.
       await _writePendingMarker({
         'createdAt': DateTime.now().toIso8601String(),
         'sourcePdfPath': sourcePdfPath,
@@ -230,48 +190,79 @@ class PrintService {
         final printers = await Printing.listPrinters();
         await logTiming('printers listed (${printers.length})');
 
-        // 3. البحث عن الطابعة الافتراضية
+        // "Microsoft Print to PDF" is the system default here and opens a Save
+        // As dialog, which is what this destination exists to avoid. File
+        // output is the separate "Save as PDF" destination.
+        bool isFileOnlyPrinter(Printer printer) {
+          final name = printer.name.toLowerCase();
+          return name.contains('print to pdf') ||
+              name.contains('xps document writer') ||
+              name.contains('onenote');
+        }
+
+        final physicalPrinters = printers
+            .where((p) => p.isAvailable && !isFileOnlyPrinter(p))
+            .toList();
+
+        // 3. البحث عن الطابعة الافتراضية بين الطابعات الحقيقية
         Printer? targetPrinter;
-        if (printers.isNotEmpty) {
+        if (physicalPrinters.isNotEmpty) {
           try {
-            targetPrinter = printers.firstWhere((p) => p.isDefault);
+            targetPrinter = physicalPrinters.firstWhere((p) => p.isDefault);
           } catch (_) {
-            targetPrinter = printers.first; // إذا لم توجد افتراضية، خذ الأولى
+            targetPrinter = physicalPrinters.first; // إذا لم توجد افتراضية، خذ الأولى
           }
         }
 
-        if (targetPrinter != null) {
-          await _diagWrite(
-            'Sending directly to printer: ${targetPrinter.name}',
-            enabled: settings.enableDiagnostics,
-          );
+        if (targetPrinter == null) {
+          throw Exception('لم يتم العثور على طابعة متصلة بالنظام');
+        }
 
-          // 4. الطباعة الصامتة (Direct Print) - بدون نافذة ويندوز
-          await Printing.directPrintPdf(
-            printer: targetPrinter,
+        if (targetPrinter.name.trim().isEmpty) {
+          // An empty printer name makes the native side fall back to PrintDlg,
+          // i.e. exactly the dialog this path exists to avoid.
+          throw Exception('اسم الطابعة الافتراضية فارغ');
+        }
+        final printer = targetPrinter;
+
+        await _diagWrite(
+          'Sending directly to printer: ${printer.name}',
+          enabled: settings.enableDiagnostics,
+        );
+
+        // 4. الطباعة الصامتة (Direct Print) - بدون نافذة ويندوز
+        await PdfrxEntryFunctions.instance.suspendPdfiumWorkerDuringAction(() {
+          return Printing.directPrintPdf(
+            printer: printer,
             // نمرر البيانات مباشرة بشكل متزامن (بدون async)
             onLayout: (PdfPageFormat format) => processedBytes,
             name: printJobName,
             dynamicLayout: false,
           );
-          await logTiming('directPrintPdf completed');
+        });
+        await logTiming('directPrintPdf completed');
 
-          await _clearPendingMarker();
-          await _diagWrite(
-            'Direct print job sent successfully',
-            enabled: settings.enableDiagnostics,
-          );
-        } else {
-          throw Exception('لم يتم العثور على طابعة متصلة بالنظام');
-        }
-      } catch (e) {
-        await logTiming('directPrintPdf failed, fallback to layoutPdf');
+        await _clearPendingMarker();
         await _diagWrite(
-          'Direct Print Failed: $e. Falling back to layoutPdf...',
+          'Direct print job sent successfully',
+          enabled: settings.enableDiagnostics,
+        );
+      } catch (e) {
+        await logTiming('directPrintPdf failed');
+        await _diagWrite(
+          'Direct Print Failed: $e',
           enabled: settings.enableDiagnostics,
         );
 
-        // Fallback: إذا فشلت الطباعة المباشرة، نعود للطريقة التقليدية كخيار أخير
+        if (Platform.isWindows) {
+          // No PrintDlg fallback and no shell verb here: both are the crash.
+          rethrow;
+        }
+
+        await _diagWrite(
+          'Falling back to layoutPdf...',
+          enabled: settings.enableDiagnostics,
+        );
         await Printing.layoutPdf(
           onLayout: (_) => processedBytes, // بدون async
           name: printJobName,

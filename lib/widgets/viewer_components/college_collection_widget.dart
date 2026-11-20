@@ -9,6 +9,8 @@ import '../../models/university_video.dart';
 import '../../services/university_service.dart';
 import '../../services/file_manager_service.dart';
 import '../../providers/app_state.dart';
+import '../university_upload_dialog.dart';
+import '../university_video_dialog.dart';
 import 'youtube_player_w.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -502,6 +504,67 @@ class _CollegeCollectionWidgetState extends State<CollegeCollectionWidget> {
                         ),
                       ),
                     ),
+                    if (isAdmin && isOpen)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {},
+                        child: PopupMenuButton<String>(
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            LucideIcons.plus,
+                            size: 14,
+                            color: widget.textMuted,
+                          ),
+                          iconSize: 14,
+                          style: IconButton.styleFrom(
+                            minimumSize: Size.zero,
+                            padding: EdgeInsets.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          tooltip: 'إضافة ملف أو رابط',
+                          color: isDark
+                              ? const Color(0xFF1E293B)
+                              : scheme.surface,
+                          onSelected: (value) {
+                            if (value == 'pdf') {
+                              _showUploadDialog(folder);
+                            } else if (value == 'video') {
+                              _showVideoDialog(folder);
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            PopupMenuItem<String>(
+                              value: 'pdf',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    LucideIcons.upload,
+                                    size: 14,
+                                    color: widget.textMuted,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text('رفع ملف PDF'),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem<String>(
+                              value: 'video',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    LucideIcons.link2,
+                                    size: 14,
+                                    color: widget.textMuted,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text('إضافة رابط يوتيوب'),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (isAdmin && isOpen) const SizedBox(width: 6),
                     Icon(
                       isOpen ? LucideIcons.chevronUp : LucideIcons.chevronDown,
                       size: 14,
@@ -596,6 +659,26 @@ class _CollegeCollectionWidgetState extends State<CollegeCollectionWidget> {
           ),
         const SizedBox(height: 8),
       ],
+    );
+  }
+
+  Future<void> _showUploadDialog(UniversityFolder folder) async {
+    if (!mounted) return;
+    final user = context.read<AppProvider>().currentUser;
+    if (user == null) return;
+    await showDialog(
+      context: context,
+      builder: (_) => UploadPdfDialog(folderId: folder.id, user: user),
+    );
+  }
+
+  Future<void> _showVideoDialog(UniversityFolder folder) async {
+    if (!mounted) return;
+    final user = context.read<AppProvider>().currentUser;
+    if (user == null) return;
+    await showDialog(
+      context: context,
+      builder: (_) => UniversityVideoDialog(folderId: folder.id, user: user),
     );
   }
 

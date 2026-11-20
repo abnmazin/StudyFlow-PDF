@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -45,6 +46,21 @@ Future<void> _initializeSupabase() async {
     url: _readSupabaseValue('SUPABASE_URL', _kDefaultSupabaseUrl),
     anonKey: _readSupabaseValue('SUPABASE_ANON_KEY', _kDefaultSupabaseAnonKey),
   );
+}
+
+void _useNativePdfiumFontMapper() {
+  if (!Platform.isWindows) return;
+  final pdfium = ffi.DynamicLibrary.open(Pdfrx.pdfiumModulePath ?? 'pdfium.dll');
+  final getDefault = pdfium.lookupFunction<
+      ffi.Pointer<ffi.Void> Function(),
+      ffi.Pointer<ffi.Void> Function()>('FPDF_GetDefaultSystemFontInfo');
+  final setSystemFontInfo = pdfium.lookupFunction<
+      ffi.Void Function(ffi.Pointer<ffi.Void>),
+      void Function(ffi.Pointer<ffi.Void>)>('FPDF_SetSystemFontInfo');
+  final defaultFontInfo = getDefault();
+  if (defaultFontInfo != ffi.nullptr) {
+    setSystemFontInfo(defaultFontInfo);
+  }
 }
 
 String? _extractPdfPathFromArgs(List<String> args) {
@@ -189,6 +205,7 @@ Future<void> _bootstrapApp(List<String> args) async {
     // renders through Syncfusion, not pdfrx.
     try {
       await pdfrxFlutterInitialize(dismissPdfiumWasmWarnings: true);
+      _useNativePdfiumFontMapper();
     } catch (e) {
       debugPrint('⚠️ [Boot] pdfrx init skipped: $e');
     }

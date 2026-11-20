@@ -232,25 +232,18 @@ extension _PDFViewerWidgetStatePrint on _PDFViewerWidgetState {
   }
 
   void _performHardReload(PdfItem pdf) {
-    // 1. Safely kill old controller to prevent memory/native handle issues.
-    try {
-      _pdfController.removeListener(_onControllerChanged);
-    } catch (e) {
-      debugPrint('[Print] ignore removeListener error during reload: $e');
-    }
-    // _pdfController.dispose(); // Not available in this version of pdfrx
-
-    // 2. Create fresh controller (forces new PDFium initialization)
-    _pdfController = PdfViewerController();
-    _pdfController.addListener(_onControllerChanged);
-
-    // 3. Reset flag
+    // pdfrx caches the controller it first sees (_controller ??= ...) and does
+    // not rebind it on didUpdateWidget. Replacing _pdfController here would
+    // leave it pointing at a controller with no attached viewer, so the next
+    // print tap would read pageNumber from a null state. The controller put in
+    // place before printing is already fresh and attaches when the viewer
+    // returns; only the rebuild below is needed.
     _needsReload = false;
 
-    // 4. Trigger rebuild with new Key
+    // Trigger rebuild after the viewer comes back from print mode.
     setState(() {});
 
-    // 5. Restore position after the new native view is mounted
+    // Restore position after the new native view is mounted
     Future.delayed(const Duration(milliseconds: 600), () {
       if (mounted && _pdfController.isReady) {
         _pdfController.goToPage(pageNumber: _targetPageAfterReload);
@@ -260,11 +253,14 @@ extension _PDFViewerWidgetStatePrint on _PDFViewerWidgetState {
   }
 
   Future<void> _showPrintDialog(PdfItem pdf) async {
-    // Resolve total pages: prefer the controller's known count, fall back to 0.
-    final totalPages = _pdfController.isReady
+    // An unattached controller has a null state; pageNumber reads it directly.
+    final controllerReady = _pdfController.isReady;
+    final totalPages = controllerReady
         ? _pdfController.pageCount
         : (pdf.lastPage ?? 1);
-    final currentPage = _pdfController.pageNumber ?? pdf.lastPage ?? 1;
+    final currentPage = controllerReady
+        ? _pdfController.pageNumber ?? pdf.lastPage ?? 1
+        : pdf.lastPage ?? 1;
 
     final settings = await showDialog<PrintSettings>(
       context: context,

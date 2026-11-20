@@ -34,16 +34,6 @@ service cloud.firestore {
     function userName() {
       return getUserData().username;
     }
-// Staff checks, added with section 19 and used only there.
-    //
-    // The older rules each spell `userRole() == 'admin'` out by hand, and
-    // rewriting them is a separate change with its own blast radius — so these
-    // two exist for the new section rather than as a refactor of the old ones.
-    //
-    // `developer` is included because `AppUser.isAdmin` counts it as an admin,
-    // which is why the client shows a developer the controls an admin gets. A
-    // rule that then refused the write would be the client and the boundary
-    // disagreeing about the same signed-in user.
     function isManager() {
       return userRole() == 'admin' || userRole() == 'developer';
     }
@@ -155,50 +145,50 @@ service cloud.firestore {
     // ================================================================
     // 4. UNIVERSITY_FILES COLLECTION
     //    - Read: Any member of the file's university
-    //    - Create: Admin of that university only
-    //    - Update: Admin only (for soft delete or metadata updates)
-    //    - Delete: Admin only
+    //    - Create: Admin or developer of that university only
+    //    - Update: Admin or developer only (soft delete or metadata updates)
+    //    - Delete: Admin or developer only
     // ================================================================
     match /university_files/{fileId} {
       allow read: if isAuthenticated()
         && resource.data.universityId == userUniversityId();
 
       allow create: if isAuthenticated()
-        && userRole() == 'admin'
+        && isManager()
         && request.resource.data.universityId == userUniversityId()
         && request.resource.data.uploadedBy == request.auth.uid;
 
       allow update: if isAuthenticated()
-        && userRole() == 'admin'
+        && isManager()
         && resource.data.universityId == userUniversityId();
 
       allow delete: if isAuthenticated()
-        && userRole() == 'admin'
+        && isManager()
         && resource.data.universityId == userUniversityId();
     }
 
     // ================================================================
     // 5. UNIVERSITY VIDEOS COLLECTION (YouTube links)
     //    - Read: Any member of the video's university
-    //    - Create: Admin of that university only
-    //    - Update: Admin only (for soft delete or reorder)
-    //    - Delete: Admin only
+    //    - Create: Admin or developer of that university only
+    //    - Update: Admin or developer only (soft delete or reorder)
+    //    - Delete: Admin or developer only
     // ================================================================
     match /university_videos/{videoId} {
       allow read: if isAuthenticated()
         && resource.data.universityId == userUniversityId();
 
       allow create: if isAuthenticated()
-        && userRole() == 'admin'
+        && isManager()
         && request.resource.data.universityId == userUniversityId()
         && request.resource.data.uploadedBy == request.auth.uid;
 
       allow update: if isAuthenticated()
-        && userRole() == 'admin'
+        && isManager()
         && resource.data.universityId == userUniversityId();
 
       allow delete: if isAuthenticated()
-        && userRole() == 'admin'
+        && isManager()
         && resource.data.universityId == userUniversityId();
     }
 
