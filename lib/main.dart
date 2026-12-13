@@ -576,6 +576,16 @@ class _MainLayoutState extends State<MainLayout> {
 
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isMobile = ResponsiveBreakpoints.isMobile(screenWidth);
+    // On the home page the explorer is pinned open (there is no file to open
+    // without it), so below the medium+sidebar floor it has to become a drawer
+    // instead of squeezing the content into a third of the window. Once a PDF
+    // is open the viewer keeps the docked sidebar it already had.
+    final isHome = context.select<AppProvider, bool>(
+      (p) => p.activePdfId == null,
+    );
+    final isCompactShell =
+        isHome && screenWidth < ContentBreakpoints.shellCompactWidth;
+    final sidebarAsDrawer = isMobile || isCompactShell;
 
     return Scaffold(
       body: DropTarget(
@@ -600,7 +610,7 @@ class _MainLayoutState extends State<MainLayout> {
             Row(
               children: [
                 // Sidebar (Desktop)
-                if (!isMobile && !isSidebarCollapsed) const Sidebar(),
+                if (!sidebarAsDrawer && !isSidebarCollapsed) const Sidebar(),
 
                 // Main Content
                 Expanded(
@@ -615,15 +625,15 @@ class _MainLayoutState extends State<MainLayout> {
               ],
             ),
 
-            // Mobile Drawer Overlay
-            if (isMobile && isMobileOpen)
+            // Mobile / compact-shell drawer overlay
+            if (sidebarAsDrawer && isMobileOpen)
               Stack(
                 children: [
                   GestureDetector(
                     onTap: () => context.read<AppProvider>().toggleMobile(),
                     child: Container(color: Colors.black.withOpacity(0.5)),
                   ),
-                  const Sidebar(),
+                  const Sidebar(isDrawerMode: true),
                 ],
               ),
 

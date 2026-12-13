@@ -22,6 +22,14 @@ import 'dashboard_palette.dart';
 /// the files worth resuming (see [buildSearchSuggestions]) plus the size of the
 /// library it searches, so the field reads as a search before the first key.
 class DashboardSearch extends StatefulWidget {
+  /// The brief's field: 384 wide, 44 tall, fully rounded. The results panel
+  /// takes the same 384 so the two read as one control.
+  ///
+  /// Public because the top bar constrains the field with the same ceiling:
+  /// one number, two places that clamp to it, no drift.
+  static const double fieldWidth = 384;
+  static const double fieldHeight = 44;
+
   const DashboardSearch({
     super.key,
     required this.isWide,
@@ -75,11 +83,6 @@ class _DashboardSearchState extends State<DashboardSearch> {
   /// Ties the field and its results panel into one tap area.
   static const String _tapGroup = 'dashboard-search';
 
-  /// The brief's field: 384 wide, 44 tall, fully rounded. The results panel
-  /// takes the same 384 so the two read as one control.
-  static const double fieldWidth = 384;
-  static const double fieldHeight = 44;
-
   /// Tall rather than wide: the field sets the width, the list sets the height.
   static const double _maxPanelHeight = 480;
 
@@ -125,7 +128,10 @@ class _DashboardSearchState extends State<DashboardSearch> {
       top: rect.bottom + gap,
       left: toRight ? rect.left : null,
       right: toRight ? null : screen.width - rect.right,
-      width: (fieldWidth < room ? fieldWidth : room).clamp(
+      width: (DashboardSearch.fieldWidth < room
+              ? DashboardSearch.fieldWidth
+              : room)
+          .clamp(
         0.0,
         screen.width - 2 * margin,
       ),
@@ -297,8 +303,9 @@ class _DashboardSearchState extends State<DashboardSearch> {
           _portal.hide();
         },
         child: SizedBox(
-          height: fieldHeight,
-          width: widget.isWide ? fieldWidth : 260,
+          height: DashboardSearch.fieldHeight,
+          width:
+              widget.isWide ? DashboardSearch.fieldWidth : 260,
           child: TextField(
             controller: _controller,
             focusNode: _focusNode,

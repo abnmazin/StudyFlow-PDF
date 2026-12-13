@@ -3,6 +3,7 @@
 import '../../models/dashboard_quote.dart';
 import '../../models/isar_models.dart';
 import '../../services/reading_stats_service.dart';
+import '../../utils/responsive_utils.dart';
 import 'dashboard_palette.dart';
 import 'dashboard_quotes_card.dart';
 
@@ -15,27 +16,26 @@ import 'dashboard_quotes_card.dart';
 /// placeholder, because a fake number on a real dashboard is worse than a blank
 /// one.
 ///
-/// Layout: a heading with the period selector, then one row holding the three
-/// figure cards and the quote panel.
+/// Layout: a heading with the period selector, then the four cards.
 ///
-/// The panel is the row's *last* child and therefore on the left: the tree runs
-/// right-to-left, so the first child is the rightmost. The figures sit beside it
-/// and divide what is left of the row, which is less than they used to have — a
-/// quotation is prose and a figure is a label and a digit.
+/// Wide and medium keep one row — the three figures then the quote panel — so
+/// the section stays a glance rather than a scroll. Compact folds it into a
+/// 2x2 grid (quote + today, then the other two), because four cards on one line
+/// at that width leave each one narrower than its own label.
 ///
-/// One row rather than two, at every width. That is why [isWide] no longer
-/// changes anything here — it is kept as a parameter because the section above
-/// still passes it, and a grid that was two-up on a narrow window cannot hold a
-/// panel beside it.
+/// The panel is the row's *last* child in the wide layout and therefore on the
+/// left: the tree runs right-to-left, so the first child is the rightmost. The
+/// figures sit beside it and divide what is left of the row, which is less than
+/// they used to have — a quotation is prose and a figure is a label and a digit.
 class DashboardReadingStats extends StatefulWidget {
   const DashboardReadingStats({
     super.key,
-    required this.isWide,
+    required this.size,
     this.days,
     this.quotes,
   });
 
-  final bool isWide;
+  final ContentSize size;
 
   /// Replaces the Isar query. Present only so the height of these fixed-size
   /// cards can be tested without an open database: the cards overflowed by 6px
@@ -102,6 +102,8 @@ class _DashboardReadingStatsState extends State<DashboardReadingStats> {
             ),
           ];
 
+          final quotePanel = DashboardQuotesCard(quotes: widget.quotes);
+
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -113,45 +115,71 @@ class _DashboardReadingStatsState extends State<DashboardReadingStats> {
                 ),
               ),
               const SizedBox(height: 20),
-              // One row: the three figures, then the quote panel.
-              //
-              // The panel is the *last* child on purpose. The tree runs
-              // right-to-left, so the first child is the rightmost and the last
-              // is the leftmost — the panel is wanted on the left, beside the
-              // section's own left edge, and putting it first would have put it
-              // under the section title where the figures used to start.
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              if (widget.size == ContentSize.compact)
+                // 2x2: the quote beside today's figure, then the other two. The
+                // cards already share one height (`kStatCardHeight`), so the
+                // rows need no `IntrinsicHeight`.
+                Column(
                   children: [
-                    // The figures take what is left of the row after the panel has
-                    // had its share. Stated here rather than through
-                    // `statCardWidth`'s `perRow` because the row now has a
-                    // non-figure member in it, and a helper dividing the row's
-                    // whole width would hand the panel's share to the figures and
-                    // overflow the row by exactly that much.
-                    Expanded(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (var i = 0; i < cards.length; i++) ...[
-                            if (i > 0) const SizedBox(width: kStatCardGap),
-                            Expanded(child: _StatCard(data: cards[i])),
-                          ],
-                        ],
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: quotePanel),
+                        const SizedBox(width: kStatCardGap),
+                        Expanded(child: _StatCard(data: cards[0])),
+                      ],
                     ),
-                    const SizedBox(width: kStatCardGap),
-                    // The panel takes `kQuotesPanelWidthShare` of the row, so a
-                    // quotation gets the width prose needs and a figure gets what
-                    // a label and a digit need — which is less.
-                    SizedBox(
-                      width: constraints.maxWidth * kQuotesPanelWidthShare,
-                      child: DashboardQuotesCard(quotes: widget.quotes),
+                    const SizedBox(height: kStatCardGap),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: _StatCard(data: cards[1])),
+                        const SizedBox(width: kStatCardGap),
+                        Expanded(child: _StatCard(data: cards[2])),
+                      ],
                     ),
                   ],
+                )
+              else
+                // One row: the three figures, then the quote panel.
+                //
+                // The panel is the *last* child on purpose. The tree runs
+                // right-to-left, so the first child is the rightmost and the last
+                // is the leftmost — the panel is wanted on the left, beside the
+                // section's own left edge, and putting it first would have put it
+                // under the section title where the figures used to start.
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // The figures take what is left of the row after the panel
+                      // has had its share. Stated here rather than through
+                      // `statCardWidth`'s `perRow` because the row now has a
+                      // non-figure member in it, and a helper dividing the row's
+                      // whole width would hand the panel's share to the figures
+                      // and overflow the row by exactly that much.
+                      Expanded(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < cards.length; i++) ...[
+                              if (i > 0) const SizedBox(width: kStatCardGap),
+                              Expanded(child: _StatCard(data: cards[i])),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: kStatCardGap),
+                      // The panel takes `kQuotesPanelWidthShare` of the row, so a
+                      // quotation gets the width prose needs and a figure gets
+                      // what a label and a digit need — which is less.
+                      SizedBox(
+                        width: constraints.maxWidth * kQuotesPanelWidthShare,
+                        child: quotePanel,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
             ],
           );
         },

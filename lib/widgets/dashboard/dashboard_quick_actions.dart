@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/app_state.dart';
+import '../../utils/responsive_utils.dart';
 import '../dialogs/images_to_pdf_dialog.dart';
 import '../dialogs/merge_pdf_dialog.dart';
 import 'dashboard_palette.dart';
@@ -14,7 +15,9 @@ import 'dashboard_palette.dart';
 /// active folder (falling back to the first one), and it refuses with a message
 /// when there is no folder to upload into yet.
 class DashboardQuickActions extends StatelessWidget {
-  const DashboardQuickActions({super.key});
+  const DashboardQuickActions({super.key, required this.size});
+
+  final ContentSize size;
 
   static const List<_Service> _services = [
     _Service('رفع PDF', LucideIcons.upload, _ServiceKind.upload),
@@ -26,63 +29,47 @@ class DashboardQuickActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = switch (constraints.maxWidth) {
-          >= 1180 => 5,
-          >= 820 => 3,
-          _ => 2,
-        };
-        const gap = 12.0;
-        final tileWidth =
-            (constraints.maxWidth - gap * (columns - 1)) / columns;
+    // Wide and medium both keep the five cards on one line: at the medium
+    // floor (900px of content, ~836px of section) each tile is still ~157px,
+    // which holds the icon and a two-line label. A 3+2 grid was the other
+    // option, but it introduces a second row with a hole in it for no width
+    // the row actually needs. Compact drops to two columns and lets the fifth
+    // tile take the whole last row rather than sitting beside an empty slot.
+    final columns = size == ContentSize.compact ? 2 : 5;
+    const gap = 12.0;
 
-        // Rows are built by hand rather than with `Wrap`, for two reasons. The
-        // design wants the five cards on one line sharing one height, and `Wrap`
-        // gives each run its own height with no way to equalise it. And a
-        // two-line label must not make one card taller than its neighbours —
-        // `IntrinsicHeight` is what reads the row's tallest card and hands the
-        // same number to all of them.
-        final rows = <List<_Service>>[];
-        for (var i = 0; i < _services.length; i += columns) {
-          rows.add(
-            _services.sublist(i, (i + columns).clamp(0, _services.length)),
-          );
-        }
+    // Rows are built by hand rather than with `Wrap`: the design wants every
+    // card in a row to share one height, and `Wrap` gives each run its own.
+    // `Expanded` (not a fixed width) is what removes the orphan slot — the
+    // old fixed-width tiles plus a trailing `Expanded(SizedBox.shrink())`
+    // reserved an empty fifth cell whenever a row was short.
+    final rows = <List<_Service>>[];
+    for (var i = 0; i < _services.length; i += columns) {
+      rows.add(_services.sublist(i, (i + columns).clamp(0, _services.length)));
+    }
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // The other two sections carry an 18px bold heading and this one did
-            // not, which read as the tiles being a header rather than a section.
-            const DashboardSectionTitle('الخدمات'),
-            const SizedBox(height: 20),
-            for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0) const SizedBox(height: gap),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Fixed widths, not `Expanded`: a short final row must keep
-                    // its tiles the same size as a full one rather than
-                    // stretching three tiles across five slots of space. The
-                    // trailing `Expanded` takes the leftover, and being last it
-                    // never affects the tiles.
-                    for (var j = 0; j < rows[i].length; j++) ...[
-                      if (j > 0) const SizedBox(width: gap),
-                      SizedBox(
-                        width: tileWidth,
-                        child: _ServiceTile(service: rows[i][j]),
-                      ),
-                    ],
-                    const Expanded(child: SizedBox.shrink()),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        );
-      },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // The other two sections carry an 18px bold heading and this one did
+        // not, which read as the tiles being a header rather than a section.
+        const DashboardSectionTitle('الخدمات'),
+        const SizedBox(height: 20),
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const SizedBox(height: gap),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var j = 0; j < rows[i].length; j++) ...[
+                  if (j > 0) const SizedBox(width: gap),
+                  Expanded(child: _ServiceTile(service: rows[i][j])),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

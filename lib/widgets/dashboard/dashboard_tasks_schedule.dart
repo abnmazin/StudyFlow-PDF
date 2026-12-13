@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models/isar_models.dart';
 import '../../models/lecture_slot.dart';
 import '../../providers/app_state.dart';
+import '../../utils/responsive_utils.dart';
 import 'dashboard_palette.dart';
 import 'dashboard_schedule_editor.dart';
 
@@ -15,36 +16,40 @@ import 'dashboard_schedule_editor.dart';
 /// the admin's way into writing the table is `ScheduleAdminButton`, which hangs off
 /// this card's heading.
 ///
-/// The columns are equalised with `IntrinsicHeight` rather than
-/// `CrossAxisAlignment.stretch`. Stretch would be cheaper, but it needs a bounded
-/// height to hand its children, and this row lives in a sliver, which is
-/// unbounded vertically by definition: `stretch` there fails the pump with
-/// `BoxConstraints forces an infinite height`. `IntrinsicHeight` measures the
-/// children instead of asking the parent for a size, which is the only option
-/// that works in a scrollable.
-///
-/// One condition comes with that choice: the two headings inside those cards are
-/// built with `shrinkToFit: false`. `IntrinsicHeight` measures a card *without
-/// laying it out*, and a measuring heading is a `LayoutBuilder`, which cannot
-/// answer such a question — the section then fails to lay out and the schedule
-/// card vanishes with it. Each of the two headings is one short word, so neither
-/// ever reached the shrink it gives up.
+/// Wide and medium share one fixed [kDashboardPairHeight] row, so the two cards
+/// are equal height by construction and each list scrolls *inside* its card
+/// rather than growing the page. Only compact stacks them, and there each card
+/// is capped at the same height for the same reason. A fixed row replaced the
+/// old `IntrinsicHeight`: an intrinsic query walks into the cards, and a card
+/// that now holds an internal scroll view cannot answer it without throwing.
 class DashboardTasksAndSchedule extends StatelessWidget {
-  const DashboardTasksAndSchedule({super.key, required this.isWide});
+  const DashboardTasksAndSchedule({super.key, required this.size});
 
-  final bool isWide;
+  final ContentSize size;
 
   @override
   Widget build(BuildContext context) {
-    if (!isWide) {
-      // Stacked, the cards size to their own content, so nothing to equalise.
-      return const Column(
+    if (size == ContentSize.compact) {
+      // Stacked, but still capped: a long list must not push the statistics
+      // and the tutorial banner below it out of reach.
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [TodayTasksCard(), SizedBox(height: 32), ScheduleCard()],
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: kDashboardPairHeight),
+            child: const TodayTasksCard(),
+          ),
+          const SizedBox(height: 32),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: kDashboardPairHeight),
+            child: const ScheduleCard(),
+          ),
+        ],
       );
     }
 
-    return const IntrinsicHeight(
+    return const SizedBox(
+      height: kDashboardPairHeight,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -68,13 +73,9 @@ class TodayTasksCard extends StatelessWidget {
       decoration: DashboardColors.card(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
         children: [
           DashboardSectionTitle(
             'مهام اليوم',
-            // This card is measured by the row's `IntrinsicHeight`, so its
-            // heading may not measure itself. See `shrinkToFit`.
-            shrinkToFit: false,
             trailing: IconButton(
               onPressed: () => _showTaskDialog(context),
               icon: const Icon(Icons.add_circle_outline, size: 18),
@@ -85,7 +86,10 @@ class TodayTasksCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          const _TaskList(),
+          // Takes the card's remaining height: the card has a fixed height, so
+          // a long list scrolls here instead of stretching the card and pushing
+          // the sections below it off the page.
+          const Expanded(child: _TaskList()),
         ],
       ),
     );
@@ -102,9 +106,9 @@ class _TaskList extends StatelessWidget {
         final tasks = app.tasks;
 
         if (tasks.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 28),
+          return const Center(
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(Icons.checklist, size: 32, color: DashboardColors.border),
                 SizedBox(height: 12),
@@ -120,12 +124,12 @@ class _TaskList extends StatelessWidget {
           );
         }
 
-        return ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 100),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [for (final task in tasks) _TaskRow(task: task)],
-          ),
+        // A scroll view rather than a `Column`: the card is a fixed height, and
+        // the list is the part that may outgrow it.
+        return ListView.builder(
+          padding: EdgeInsets.zero,
+          itemCount: tasks.length,
+          itemBuilder: (context, index) => _TaskRow(task: tasks[index]),
         );
       },
     );
@@ -404,30 +408,43 @@ class ScheduleCard extends StatelessWidget {
       decoration: DashboardColors.card(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
         children: [
           const DashboardSectionTitle(
             'الجدول',
-            // Same reason as the tasks card above: this card is inside the row's
-            // `IntrinsicHeight`, which measures it without laying it out.
-            shrinkToFit: false,
             // The admin's `+`. Renders as nothing at all for a student, so the
             // card reads identically for both roles.
             trailing: ScheduleAdminButton(),
           ),
           const SizedBox(height: 16),
-          // A failed read replaces the day rather than sitting beside it: the
-          // heading below would be a claim about a table nobody managed to read.
-          if (app.isTimetableFailed)
-            const _ScheduleUnavailableRow()
-          else ...[
-            _DayHeading(label: 'غداً', hasLectures: lectures.isNotEmpty),
-            const SizedBox(height: 10),
-            if (lectures.isEmpty)
-              const _EmptyScheduleRow()
-            else
-              for (final lecture in lectures) LectureRow(lecture: lecture),
-          ],
+          // The day scrolls inside the fixed card: a long timetable is still a
+          // timetable, and letting it grow the card would move everything under
+          // it every time a lecture was added.
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // A failed read replaces the day rather than sitting beside it:
+                  // the heading below would be a claim about a table nobody
+                  // managed to read.
+                  if (app.isTimetableFailed)
+                    const _ScheduleUnavailableRow()
+                  else ...[
+                    _DayHeading(
+                      label: 'غداً',
+                      hasLectures: lectures.isNotEmpty,
+                    ),
+                    const SizedBox(height: 10),
+                    if (lectures.isEmpty)
+                      const _EmptyScheduleRow()
+                    else
+                      for (final lecture in lectures)
+                        LectureRow(lecture: lecture),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

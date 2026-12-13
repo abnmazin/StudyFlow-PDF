@@ -8,6 +8,7 @@ import '../../models/app_user.dart';
 import '../../models/isar_models.dart';
 import '../../providers/app_state.dart';
 import '../../services/reading_stats_service.dart';
+import '../../utils/responsive_utils.dart';
 import 'dashboard_notifications.dart';
 import 'dashboard_palette.dart';
 import 'dashboard_search.dart';
@@ -27,15 +28,21 @@ class DashboardTopBar extends StatelessWidget {
   const DashboardTopBar({
     super.key,
     required this.isDarkMode,
-    required this.isWide,
+    required this.size,
+    required this.sidePadding,
     required this.contentWidth,
     this.bellKey,
   });
 
   final bool isDarkMode;
-  final bool isWide;
+  final ContentSize size;
 
-  /// The page's content width after its 32px padding, passed on so the search
+  /// The page's horizontal inset. Passed in rather than read from the palette
+  /// so the pinned bar lines up with the centred section column on a 2560px
+  /// monitor instead of hugging the window edge.
+  final double sidePadding;
+
+  /// The page's content width after its padding, passed on so the search
   /// and bell panels can size themselves against the window.
   final double contentWidth;
 
@@ -47,6 +54,12 @@ class DashboardTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
     final user = app.currentUser;
+    final compact = size == ContentSize.compact;
+    // The search keeps its width on wide/medium so the bell panel anchors where
+    // the design puts it; compact tightens the gaps and lets the field take
+    // what is left instead of a fixed 384 against the window edge.
+    final isWide = size != ContentSize.compact;
+    final rowGap = compact ? 12.0 : 24.0;
 
     // Clipped so the blur cannot bleed past the bar, and translucent rather than
     // opaque: content scrolling underneath stays readable through it instead of
@@ -57,9 +70,7 @@ class DashboardTopBar extends StatelessWidget {
         filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: Container(
           height: kDashboardNavBarHeight,
-          padding: const EdgeInsets.symmetric(
-            horizontal: kDashboardPagePadding,
-          ),
+          padding: EdgeInsets.symmetric(horizontal: sidePadding),
           decoration: BoxDecoration(
             color: DashboardColors.background.withValues(alpha: 0.85),
             border: const Border(
@@ -68,6 +79,17 @@ class DashboardTopBar extends StatelessWidget {
           ),
           child: Row(
             children: [
+              // Compact hands the sidebar to a drawer, so the bar has to carry
+              // the way back to it. It sits first, on the reading edge, where a
+              // navigation control is expected under RTL.
+              if (compact) ...[
+                IconButton(
+                  onPressed: () => context.read<AppProvider>().toggleMobile(),
+                  icon: const Icon(LucideIcons.menu, color: DashboardColors.title),
+                  tooltip: 'القائمة',
+                ),
+                const SizedBox(width: 4),
+              ],
               // The greeting sits on the reading edge, which in RTL is the start,
               // so it needs no alignment of its own: the row's first child is
               // already the right-hand one.
@@ -77,7 +99,7 @@ class DashboardTopBar extends StatelessWidget {
                     user: user,
                     // Narrow windows get the name and drop the academic line
                     // rather than ellipsing both into unreadable stubs.
-                    showSubtitle: constraints.maxWidth > 320,
+                    showSubtitle: !compact && constraints.maxWidth > 320,
                   ),
                 ),
               ),
@@ -87,13 +109,22 @@ class DashboardTopBar extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
+                    // A floor and a ceiling on the field: it may shrink with
+                    // the window, but not to a stub, and it never grows past
+                    // the brief's 384 even on a 2560px monitor.
                     Flexible(
-                      child: DashboardSearch(
-                        isWide: isWide,
-                        contentWidth: contentWidth,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minWidth: 150,
+                          maxWidth: DashboardSearch.fieldWidth,
+                        ),
+                        child: DashboardSearch(
+                          isWide: isWide,
+                          contentWidth: contentWidth,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 24),
+                    SizedBox(width: rowGap),
                     NotificationBell(
                       bellKey: bellKey,
                       isDarkMode: isDarkMode,
@@ -105,7 +136,7 @@ class DashboardTopBar extends StatelessWidget {
                       contentWidth: contentWidth,
                       isWide: isWide,
                     ),
-                    const SizedBox(width: 24),
+                    SizedBox(width: rowGap),
                     const _TodayFocusChip(),
                   ],
                 ),

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studyflow_pdf/models/isar_models.dart';
 import 'package:studyflow_pdf/models/lecture_slot.dart';
 import 'package:studyflow_pdf/services/reading_stats_service.dart';
+import 'package:studyflow_pdf/utils/responsive_utils.dart';
 import 'package:studyflow_pdf/widgets/dashboard/dashboard_palette.dart';
 import 'package:studyflow_pdf/widgets/dashboard/dashboard_quick_actions.dart';
 import 'package:studyflow_pdf/widgets/dashboard/dashboard_quotes_card.dart';
@@ -278,7 +279,7 @@ void main() {
         home: const Directionality(
           textDirection: TextDirection.rtl,
           child: Scaffold(
-            body: SizedBox(width: 1200, child: DashboardQuickActions()),
+            body: SizedBox(width: 1200, child: DashboardQuickActions(size: ContentSize.medium)),
           ),
         ),
       ),
@@ -359,7 +360,7 @@ void main() {
           child: Scaffold(
             body: SizedBox(
               width: 1200,
-              child: DashboardReadingStats(isWide: true, days: days, quotes: const []),
+              child: DashboardReadingStats(size: ContentSize.wide, days: days, quotes: const []),
             ),
           ),
         ),
@@ -391,7 +392,7 @@ void main() {
           child: Scaffold(
             body: SizedBox(
               width: 1200,
-              child: DashboardReadingStats(isWide: true, days: _activeWeek(), quotes: const []),
+              child: DashboardReadingStats(size: ContentSize.wide, days: _activeWeek(), quotes: const []),
             ),
           ),
         ),
@@ -427,10 +428,10 @@ void main() {
     );
   });
 
-  // The narrow window used to stack one card per row — a screen of scrolling for
-  // four numbers. This section is one row at every width now, and `isWide` is
-  // kept only because the section above still passes it.
-  testWidgets('the stats stay one row with the panel on a narrow window', (
+  // On a compact window four cards on one line would each be narrower than
+  // their own label. The section folds into a 2x2 instead: the quotation shares
+  // the first row with today's figure, and the other two take the second.
+  testWidgets('the stats fold into a 2x2 grid on a compact window', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1400, 800));
@@ -443,7 +444,11 @@ void main() {
           child: Scaffold(
             body: SizedBox(
               width: 700,
-              child: DashboardReadingStats(isWide: false, days: _activeWeek(), quotes: const []),
+              child: DashboardReadingStats(
+                size: ContentSize.compact,
+                days: _activeWeek(),
+                quotes: const [],
+              ),
             ),
           ),
         ),
@@ -459,21 +464,34 @@ void main() {
     // Asserted on the render tree rather than on the widget list: an `expect` on
     // the children passes while the row still stacks one per line.
     final rects = [for (var i = 0; i < 3; i++) tester.getRect(cards.at(i))];
+
+    // Two rows: today's figure with the quote, then the other two.
     expect(
       rects.map((r) => r.top).toSet().length,
-      1,
-      reason: 'three figures in one row, not three',
+      2,
+      reason: 'the three figures split across two rows',
     );
+    expect(
+      rects[1].top,
+      closeTo(rects[2].top, 0.5),
+      reason: 'the second row holds two figures',
+    );
+    expect(
+      rects[0].top,
+      isNot(closeTo(rects[1].top, 0.5)),
+      reason: 'the first row is a different row from the second',
+    );
+
     final panelRect = tester.getRect(find.byType(DashboardQuotesCard));
     expect(
       panelRect.top,
       closeTo(rects.first.top, 0.5),
-      reason: 'the panel is in the same row as the figures',
+      reason: 'the quote shares the first row with today',
     );
     expect(
-      panelRect.right,
-      lessThanOrEqualTo(rects.last.left + 0.5),
-      reason: 'and it stays to their left in RTL',
+      panelRect.left,
+      greaterThanOrEqualTo(rects.first.right),
+      reason: 'and it is the right-hand cell of that row in RTL',
     );
   });
 

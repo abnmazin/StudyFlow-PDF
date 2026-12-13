@@ -83,6 +83,24 @@ class DashboardColors {
 const double kDashboardPagePadding = 32;
 const double kDashboardSectionGap = 40;
 
+/// The widest the sections ever grow.
+///
+/// Past this the extra window width becomes margin rather than stretched cards:
+/// a 2560px monitor should not make a 384px search field or a 700px service tile
+/// just because there is room. 1400 is the brief's five-tile row at its natural
+/// size plus the 32px page padding on each side.
+const double kDashboardContentMaxWidth = 1400;
+
+/// The height shared by the tasks and schedule cards when they sit side by side,
+/// and the cap each takes when the window stacks them.
+///
+/// 300 is sized to a real day rather than to a grid: four task rows (~160px) or
+/// five lectures (~170px) plus their headings and padding fit inside it, and a
+/// longer list scrolls *inside* the card instead of pushing the reading
+/// statistics and the tutorial banner off the page. Both cards read this one
+/// number, so the pair cannot end up different heights.
+const double kDashboardPairHeight = 300;
+
 /// The quote panel's height, and with it the row's height. 80.
 ///
 /// Sized to the text rather than to a grid: the quotation at [kQuoteFontSize]

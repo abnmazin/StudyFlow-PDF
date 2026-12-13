@@ -14,6 +14,19 @@ import 'dashboard_tasks_schedule.dart';
 import 'dashboard_top_bar.dart';
 import '../viewer_components/youtube_player_w.dart';
 
+/// The tier and the horizontal inset the dashboard uses at [width].
+///
+/// Public and pure so the responsive test can assert the real contract instead
+/// of re-deriving it: the sections branch on [ContentSize], and the inset is
+/// what centres the column once the window is wider than the design.
+({ContentSize size, double sidePad}) dashboardFrameFor(double width) {
+  final size = ContentBreakpoints.of(width);
+  final sidePad = width > kDashboardContentMaxWidth
+      ? (width - kDashboardContentMaxWidth) / 2
+      : kDashboardPagePadding;
+  return (size: size, sidePad: sidePad);
+}
+
 /// The redesigned dashboard.
 ///
 /// One scroll view, one pinned navbar, then the sections in the order the page
@@ -74,7 +87,14 @@ class _DashboardPageState extends State<DashboardPage> {
       child: LayoutBuilder(
         builder: (context, viewport) {
           final width = viewport.maxWidth;
-          final isWide = ResponsiveBreakpoints.isDesktop(width);
+          // One answer for the whole page, on the width the page was given:
+          // the navbar, the sections and their internal grids all branch on
+          // this instead of each re-deriving a breakpoint from the window.
+          final frame = dashboardFrameFor(width);
+          final size = frame.size;
+          // Centre the column on ultra-wide windows instead of letting it
+          // stretch; the same inset the pinned bar uses, so the two line up.
+          final sidePad = frame.sidePad;
 
           return NotificationListener<ScrollNotification>(
             // Not `ScrollUpdateNotification`: that fires on every pixel of
@@ -105,20 +125,24 @@ class _DashboardPageState extends State<DashboardPage> {
                     delegate: _TopBarDelegate(
                       isDarkMode:
                           Theme.of(context).brightness == Brightness.dark,
-                      isWide: isWide,
+                      size: size,
+                      sidePadding: sidePad,
                       contentWidth: width,
                       bellKey: _bellKey,
                     ),
                   ),
                   SliverPadding(
-                    padding: const EdgeInsets.all(kDashboardPagePadding),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: sidePad,
+                      vertical: kDashboardPagePadding,
+                    ),
                     sliver: SliverList.list(
                       children: [
-                        const DashboardQuickActions(),
+                        DashboardQuickActions(size: size),
                         const SizedBox(height: kDashboardSectionGap),
-                        DashboardTasksAndSchedule(isWide: isWide),
+                        DashboardTasksAndSchedule(size: size),
                         const SizedBox(height: kDashboardSectionGap),
-                        DashboardReadingStats(isWide: isWide),
+                        DashboardReadingStats(size: size),
                         const SizedBox(height: kDashboardSectionGap),
                         StreamBuilder<TutorialVideoConfig>(
                           stream: TutorialSettingsService().watchTutorial(),
@@ -245,13 +269,15 @@ class _TutorialButton extends StatelessWidget {
 class _TopBarDelegate extends SliverPersistentHeaderDelegate {
   const _TopBarDelegate({
     required this.isDarkMode,
-    required this.isWide,
+    required this.size,
+    required this.sidePadding,
     required this.contentWidth,
     required this.bellKey,
   });
 
   final bool isDarkMode;
-  final bool isWide;
+  final ContentSize size;
+  final double sidePadding;
   final double contentWidth;
   final GlobalKey<NotificationBellState> bellKey;
 
@@ -269,7 +295,8 @@ class _TopBarDelegate extends SliverPersistentHeaderDelegate {
   ) {
     return DashboardTopBar(
       isDarkMode: isDarkMode,
-      isWide: isWide,
+      size: size,
+      sidePadding: sidePadding,
       contentWidth: contentWidth,
       bellKey: bellKey,
     );
@@ -281,7 +308,8 @@ class _TopBarDelegate extends SliverPersistentHeaderDelegate {
     // bar's whole lifetime, so this term only fires if the key genuinely
     // changed — which is what should remount the bell.
     return oldDelegate.isDarkMode != isDarkMode ||
-        oldDelegate.isWide != isWide ||
+        oldDelegate.size != size ||
+        oldDelegate.sidePadding != sidePadding ||
         oldDelegate.contentWidth != contentWidth ||
         oldDelegate.bellKey != bellKey;
   }

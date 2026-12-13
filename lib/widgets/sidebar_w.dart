@@ -16,7 +16,12 @@ import 'dashboard/dashboard_palette.dart';
 enum _ExplorerTab { university, local }
 
 class Sidebar extends StatefulWidget {
-  const Sidebar({super.key});
+  /// Whether this copy is the compact-width drawer rather than the docked
+  /// column. The drawer closes through `toggleMobile`, so its header has to
+  /// offer the close control even though the window itself is not a phone.
+  const Sidebar({super.key, this.isDrawerMode = false});
+
+  final bool isDrawerMode;
 
   @override
   State<Sidebar> createState() => _SidebarState();
@@ -202,7 +207,11 @@ class _SidebarState extends State<Sidebar> {
                         // On the home page the explorer is pinned open, so the
                         // collapse control is hidden rather than left there
                         // inviting a click that would be undone immediately.
-                        if (!isMobile && !isCollapseLocked)
+                        // The compact drawer is a different case: its copy is
+                        // off-canvas and must always be closable.
+                        if (!isMobile &&
+                            !widget.isDrawerMode &&
+                            !isCollapseLocked)
                           IconButton(
                             onPressed: () => app.toggleSidebar(),
                             icon: Icon(
@@ -213,7 +222,7 @@ class _SidebarState extends State<Sidebar> {
                             ),
                             tooltip: isCollapsed ? 'فتح القائمة' : 'طي القائمة',
                           ),
-                        if (isMobile)
+                        if (isMobile || widget.isDrawerMode)
                           IconButton(
                             onPressed: () => app.toggleMobile(),
                             icon: Icon(LucideIcons.x, color: textMuted),
@@ -225,14 +234,19 @@ class _SidebarState extends State<Sidebar> {
                 ),
               ),
 
-              // Content
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
+              // Fixed top: the overview and the two tabs are the sidebar's
+              // identity, so they stay put while only the folder list under
+              // them scrolls. Before this, everything shared one `ListView`,
+              // so a long tree pushed "فتح المكتبة" and the footer buttons
+              // below the visible edge with no way to keep them in reach.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // --- Study Overview Dashboard ---
                     Container(
-                      margin: const EdgeInsets.only(bottom: 24),
+                      margin: const EdgeInsets.only(bottom: 16),
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         gradient: const LinearGradient(
@@ -354,8 +368,18 @@ class _SidebarState extends State<Sidebar> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 4),
+                  ],
+                ),
+              ),
 
+              // The tree is the only part that scrolls: its own `ListView`
+              // keeps the two tabs' arbitrarily long lists from taking the
+              // footer with them.
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  children: [
                     Visibility(
                       visible: _tab == _ExplorerTab.university,
                       maintainState: true,
@@ -373,16 +397,6 @@ class _SidebarState extends State<Sidebar> {
                             textMuted: textMuted,
                             folderStyle: true,
                           ),
-
-                          // The collection above is the shortcut list; this is
-                          // the same library as its own page. It used to live on
-                          // the dashboard as a card, and moved here when the
-                          // dashboard was redesigned around the header and the
-                          // services row.
-                          if (app.currentUser != null) ...[
-                            const SizedBox(height: 8),
-                            _buildOpenLibraryButton(context, app),
-                          ],
                         ],
                       ),
                     ),
@@ -500,11 +514,20 @@ class _SidebarState extends State<Sidebar> {
                     top: BorderSide(color: separatorColor, width: 1),
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => app.toggleDevInfo(!app.showDevInfo),
+                    // The library page belongs with the pinned controls, not at
+                    // the end of a list that could scroll it away.
+                    if (app.currentUser != null) ...[
+                      _buildOpenLibraryButton(context, app),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => app.toggleDevInfo(!app.showDevInfo),
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 10),
@@ -572,6 +595,8 @@ class _SidebarState extends State<Sidebar> {
                           ),
                         ),
                       ),
+                    ),
+                      ],
                     ),
                   ],
                 ),
