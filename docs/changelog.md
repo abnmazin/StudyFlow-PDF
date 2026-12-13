@@ -1,5 +1,59 @@
 # Changelog
 
+## [2026-11-21] Forced 2.2.0 release: Arabic AI explanation for selected text
+
+### Changed
+- `lib/services/translation_service.dart`: added `buildArabicExplanationPrompt` and
+  `explainInArabic`, sharing the Gemini → Groq → MCP fallback ring with
+  translation. Prompt construction is a top-level function so the wording is
+  testable without starting a provider. The translate prompt and its error text
+  were left byte-for-byte unchanged.
+- The PDF viewer gained a sparkle action beside Translate. It explains the
+  selection in concise Arabic in the same result card, and a small plus button
+  adds that explanation as a draggable `PdfComment` on the page. The result card
+  and the selection state are cleared together on close and on PDF switch.
+- `test/dashboard_layout_test.dart`: the three stale failures were in the test,
+  not the widget. The stats section is one row of three figures plus the quote
+  panel; the finder now separates the figures from the panel by their padding,
+  and the two layout tests assert the committed one-row contract.
+- `pubspec.yaml`: `2.1.1+2` → `2.2.0+1`; `installer.iss` fallback version `2.2.0`.
+- Published `v2.2.0` with `StudyFlowPDF_Setup_2.2.0.exe` (23,972,844 bytes,
+  SHA-256 `d2a0f838057e1064b03ef99687f208e75d0a05eb2c12395ab7d49e97bba9e02e`).
+  `app_config/installer` points at that asset, and `app_config/version` now has
+  both `latest_version` and `min_version` at `2.2.0`.
+
+### Why
+The explanation action needed a version that actually contains it. Raising
+`min_version` to the released number makes 2.1.x unable to skip the update, which
+is the requested force policy. The old layout tests still described a two-row
+stats grid and a fourth stat card from before the quote panel joined the row, so
+they failed a green suite without describing a defect in the app.
+
+### Evidence
+- `flutter test` → `All tests passed!` with 148 tests.
+- `flutter analyze --no-pub` → `176 issues found. (ran in 19.9s)`, no errors.
+- GitHub reported `sha256:d2a0f838...e02e`, matching the local hash of the built
+  installer; the public release API lists one asset. A read-back of
+  `app_config/version` after the write showed `latest_version` and `min_version`
+  both at `2.2.0`.
+
+### Failed Attempts (do not repeat)
+- `tools/publish_release.ps1` failed twice at asset upload with
+  `curl: (35) Recv failure: Connection was reset` on `uploads.github.com`; a plain
+  `curl -I` to that host also reset. `Invoke-WebRequest` reached the same host
+  with HTTP 200 and uploaded the 22.9 MB asset successfully. On this machine,
+  fall back to `Invoke-RestMethod -InFile` for the GitHub asset upload.
+- Uploading to `api.github.com/repos/.../releases/<id>/assets` returned HTTP 404;
+  the asset endpoint is only on `uploads.github.com`.
+
+### Rollback / Not verified
+To undo the force without a new build, set `min_version` back to `2.1.1` in
+`app_config/version`; the published release and its installer stay valid. The app
+was not launched, so the visual placement of the explanation button and the
+page-text result still needs a human look. The launch gate was covered by the
+existing `update_flow_test.dart`, not by running an old installed build against
+live Firestore.
+
 ## [2026-11-20] A promoted admin gets the library buttons without signing out
 
 ### Changed

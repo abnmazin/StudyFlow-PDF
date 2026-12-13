@@ -158,7 +158,10 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
   PdfTextSelection? _textSelection;
   bool _isTextSelectionMenuVisible = false;
   bool _isTranslating = false;
+  bool _isExplaining = false;
   String? _translatedText;
+  // Both actions share one result card; this only shows the page-add button.
+  bool _isExplanationResult = false;
   bool _suppressTextSelection =
       false; // Suppress zombie refire after clearing selection
   int _selectionChangeToken = 0;
@@ -226,6 +229,7 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
 
     setState(() {
       _isTranslating = true;
+      _isExplanationResult = false;
       _translatedText = "جاري الترجمة...";
     });
 
@@ -243,6 +247,34 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
         setState(() {
           _translatedText = "تعذر الترجمة: $e";
           _isTranslating = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleExplain() async {
+    if (_textSelection == null) return;
+
+    setState(() {
+      _isExplaining = true;
+      _isExplanationResult = true;
+      _translatedText = "جاري الشرح...";
+    });
+
+    try {
+      final text = await _textSelection!.getSelectedText();
+      final result = await TranslationService().explainInArabic(text, _app);
+      if (mounted) {
+        setState(() {
+          _translatedText = result;
+          _isExplaining = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _translatedText = "تعذر الشرح: $e";
+          _isExplaining = false;
         });
       }
     }
@@ -426,6 +458,11 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
         _isSearchVisible = false;
         _textSelection = null;
         _isTextSelectionMenuVisible = false;
+        // A result card from another file must not survive the swap.
+        _translatedText = null;
+        _isExplanationResult = false;
+        _isTranslating = false;
+        _isExplaining = false;
       }
     }
 
@@ -1241,8 +1278,34 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
                                                               size: 20,
                                                             ),
                                                       onPressed:
-                                                          _handleTranslate,
+                                                          (_isTranslating ||
+                                                                  _isExplaining)
+                                                              ? null
+                                                              : _handleTranslate,
                                                       tooltip: 'ترجمة',
+                                                    ),
+                                                    IconButton(
+                                                      icon: _isExplaining
+                                                          ? const SizedBox(
+                                                              width: 20,
+                                                              height: 20,
+                                                              child:
+                                                                  CircularProgressIndicator(
+                                                                    strokeWidth:
+                                                                        2,
+                                                                  ),
+                                                            )
+                                                          : const Icon(
+                                                              LucideIcons
+                                                                  .sparkles,
+                                                              size: 20,
+                                                            ),
+                                                      onPressed:
+                                                          (_isTranslating ||
+                                                                  _isExplaining)
+                                                              ? null
+                                                              : _handleExplain,
+                                                      tooltip: 'اشرح بالعربية',
                                                     ),
                                                     Container(
                                                       width: 1,
@@ -1364,15 +1427,37 @@ class _PDFViewerWidgetState extends State<PDFViewerWidget> {
                                                           TextAlign.center,
                                                     ),
                                                     const SizedBox(height: 8),
-                                                    IconButton(
-                                                      icon: const Icon(
-                                                        LucideIcons.x,
-                                                        size: 16,
-                                                      ),
-                                                      onPressed: () => setState(
-                                                        () => _translatedText =
-                                                            null,
-                                                      ),
+                                                    Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        if (_isExplanationResult &&
+                                                            !_isExplaining &&
+                                                            !_isTranslating)
+                                                          IconButton(
+                                                            icon: const Icon(
+                                                              LucideIcons.plus,
+                                                              size: 16,
+                                                            ),
+                                                            tooltip:
+                                                                'إضافة كنص على الصفحة',
+                                                            onPressed:
+                                                                _addExplanationAsTextOnPage,
+                                                          ),
+                                                        IconButton(
+                                                          icon: const Icon(
+                                                            LucideIcons.x,
+                                                            size: 16,
+                                                          ),
+                                                          onPressed: () =>
+                                                              setState(() {
+                                                            _translatedText =
+                                                                null;
+                                                            _isExplanationResult =
+                                                                false;
+                                                          }),
+                                                        ),
+                                                      ],
                                                     ),
                                                   ],
                                                 ),

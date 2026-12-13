@@ -199,7 +199,7 @@
 - **`UniversityService`** (NEW): Singleton service for all multi-tenant university backend operations — folder CRUD (scoped to `universityId`, admin-gated for writes), file upload pipeline (hash → dedup → Supabase upload → Firestore record), download pipeline (hash-based local Isar cache → Supabase download → local caching), and reading progress sync (Firestore `university_file_progress/{fileHash}_{userId}`).
 - `PdfMutationService`: PDF Mutation Sync System (Syncfusion + Event-driven) for structural PDF modifications (Add/Delete pages).
 - `SyncService`: broadcasts PDF mutations with client-side `seqNum` plus server timestamp for audit trail; sequences mutation delivery by `seqNum`.
-- `TranslationService`: AI and fast translation backends.
+- `TranslationService`: AI and fast translation backends, plus concise Arabic explanation of selected PDF text using the same AI fallback ring.
 - `PdfComment`: note/comment model supports optional `attachedMediaUrl` and `mediaHeight` fields.
 - `IsarComment`: local comment cache persists `attachedMediaUrl` and `mediaHeight`, with generated schema accessors in `isar_models.g.dart`.
 

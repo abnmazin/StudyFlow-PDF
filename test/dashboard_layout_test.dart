@@ -41,6 +41,16 @@ class LectureFixture {
   );
 }
 
+/// The three figure cards share their height with the quote panel, so a finder
+/// on height alone now returns four cards. Padding is what separates them: the
+/// figures use a uniform 10, the panel 20 across and 12 up and down.
+Finder readingStatCards() => find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.constraints?.maxHeight == kStatCardHeight &&
+          widget.padding == const EdgeInsets.all(10),
+    );
+
 /// Locks the design's CRITICAL baseline rule against the widget that has to
 /// hold it.
 ///
@@ -363,15 +373,12 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // And the cards must still be the height the design specifies, rather than
-    // being silently grown to fit the content. Three, not four: the fourth card
-    // in that row was the streak, and its row is now the quote panel below.
-    final card = find.byWidgetPredicate(
-      (w) => w is Container && w.constraints?.maxHeight == kStatCardHeight,
-    );
-    expect(card, findsNWidgets(3));
+    // being silently grown to fit the content. Three figures: the quote panel
+    // shares the same height constant but is not a fourth figure.
+    expect(readingStatCards(), findsNWidgets(3));
   });
 
-  testWidgets('the quote panel sits under the figures, spanning their row', (
+  testWidgets('the quote panel sits beside the figures, sharing their row', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1400, 800));
@@ -393,34 +400,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    final cards = find.byWidgetPredicate(
-      (w) => w is Container && w.constraints?.maxHeight == kStatCardHeight,
-    );
+    final cards = readingStatCards();
     final panel = find.byType(DashboardQuotesCard);
     expect(panel, findsOneWidget);
     expect(cards, findsNWidgets(3));
 
     final panelRect = tester.getRect(panel);
-    // Below the figures, not beside them: this is the layout contract the change
-    // exists to hold, and a widget-level `expect` on the child list would pass
-    // while the panel sat in the same row.
+    final sectionWidth =
+        tester.getSize(find.byType(DashboardReadingStats)).width;
+    // Beside the figures, not under them: the section is one row at every
+    // width, and the panel is its last child so RTL puts it on the left.
     expect(
       panelRect.top,
-      greaterThan(tester.getRect(cards.first).bottom),
-      reason: 'the panel is its own row under the figures',
+      closeTo(tester.getRect(cards.first).top, 0.5),
+      reason: 'the panel shares the figures row',
     );
-    // And full width of the content, which is what "spanning their row" means:
-    // a third of it would leave the figures' own width unrepresented.
+    expect(
+      panelRect.right,
+      lessThanOrEqualTo(tester.getRect(cards.last).left + 0.5),
+      reason: 'the panel sits to the left of the leftmost figure',
+    );
     expect(
       panelRect.width,
-      closeTo(tester.getSize(find.byType(DashboardReadingStats)).width, 0.5),
+      closeTo(sectionWidth * kQuotesPanelWidthShare, 0.5),
+      reason: 'the panel takes its stated share of the row',
     );
   });
 
-  // The narrow window used to lay the figures out one card per row — a screen of
-  // scrolling for four numbers, and the one place where this section's own layout
-  // note ("two-up below that") was not what the code did.
-  testWidgets('the stats grid is two-up on a narrow window, never one', (
+  // The narrow window used to stack one card per row — a screen of scrolling for
+  // four numbers. This section is one row at every width now, and `isWide` is
+  // kept only because the section above still passes it.
+  testWidgets('the stats stay one row with the panel on a narrow window', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1400, 800));
@@ -443,9 +453,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    final cards = find.byWidgetPredicate(
-      (w) => w is Container && w.constraints?.maxHeight == kStatCardHeight,
-    );
+    final cards = readingStatCards();
     expect(cards, findsNWidgets(3));
 
     // Asserted on the render tree rather than on the widget list: an `expect` on
@@ -453,17 +461,20 @@ void main() {
     final rects = [for (var i = 0; i < 3; i++) tester.getRect(cards.at(i))];
     expect(
       rects.map((r) => r.top).toSet().length,
-      2,
-      reason: 'three cards in two rows, not three',
+      1,
+      reason: 'three figures in one row, not three',
     );
-    expect(rects[0].top, rects[1].top, reason: 'the first two share a row');
+    final panelRect = tester.getRect(find.byType(DashboardQuotesCard));
     expect(
-      rects[2].top,
-      greaterThan(rects[0].bottom),
-      reason: 'the third starts a row of its own',
+      panelRect.top,
+      closeTo(rects.first.top, 0.5),
+      reason: 'the panel is in the same row as the figures',
     );
-    expect(rects[0].left, rects[2].left, reason: 'and the rows share columns');
-    expect(rects[0].width, rects[1].width);
+    expect(
+      panelRect.right,
+      lessThanOrEqualTo(rects.last.left + 0.5),
+      reason: 'and it stays to their left in RTL',
+    );
   });
 
   // A section heading is the one row in the dashboard that must not reflow: the

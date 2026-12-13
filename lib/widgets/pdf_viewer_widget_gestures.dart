@@ -262,6 +262,59 @@ extension _PDFViewerWidgetStateGestures on _PDFViewerWidgetState {
     setState(() => _editingCommentId = comment.id);
   }
 
+  /// Stores an AI explanation as the same draggable text annotation the Text
+  /// tool creates. A selection may span pages; the first fragment is the one
+  /// beside the toolbar, so it supplies both the page and the insertion point.
+  Future<void> _addExplanationAsTextOnPage() async {
+    final selection = _textSelection;
+    final explanation = _translatedText;
+    final app = context.read<AppProvider>();
+    final pdf = app.activePdf;
+    if (_isProcessing ||
+        selection == null ||
+        pdf == null ||
+        !_isExplanationResult ||
+        _isExplaining ||
+        explanation == null ||
+        explanation.trim().isEmpty) {
+      return;
+    }
+
+    try {
+      final ranges = await selection.getSelectedTextRanges();
+      if (ranges.isEmpty || !mounted) return;
+
+      final range = ranges.first;
+      final fragments = range.enumerateFragmentBoundingRects();
+      if (fragments.isEmpty) return;
+
+      final page = _pdfController.document.pages[range.pageNumber - 1];
+      final rect = fragments.first.bounds.toRect(page: page);
+
+      final comment = PdfComment(
+        id: 'c_${DateTime.now().microsecondsSinceEpoch}_${range.pageNumber}',
+        page: range.pageNumber,
+        position: rect.bottomLeft,
+        content: explanation,
+        date: DateTime.now(),
+        createdBy: app.currentUser?.username,
+        color: _textColor,
+        fontSize: _fontSize,
+        isBold: _isBold,
+        isLatex: _isLatex,
+        fontFamily: _textFontFamily,
+        showBorder: _showBorder,
+        borderColor: _borderColor,
+        bgColor: _textBgColor,
+      );
+
+      app.addComment(pdf.id, comment);
+      await _clearCurrentTextSelection(selection);
+    } catch (e) {
+      debugPrint('Error adding explanation as page text: $e');
+    }
+  }
+
   void _updateCurrentEditingText() {
     if (_editingCommentId == null) return;
     final app = context.read<AppProvider>();
@@ -338,6 +391,9 @@ extension _PDFViewerWidgetStateGestures on _PDFViewerWidgetState {
         _isTextSelectionMenuVisible = false;
         _suppressTextSelection = true;
         _translatedText = null;
+        _isExplanationResult = false;
+        _isExplaining = false;
+        _isTranslating = false;
       });
     }
 

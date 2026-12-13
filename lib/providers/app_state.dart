@@ -274,9 +274,13 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   // `llama-3.1-8b-instant` and `mixtral-8x7b-32768` were all rejected in one
   // session (404/400 decommissioned), so the lists below were rebuilt from the
   // providers' own model endpoints — the same place to check before editing.
+  // Verified against the live `models` endpoint on 2026-12-13: both answer 200
+  // on the free tier in under ~1 s, while `gemini-3.8-flash` took ~45 s and
+  // `gemini-4-hydrogen` timed out. Fastest first, because this order is also
+  // the fallback order.
   static const List<String> geminiModelsList = [
-    'gemini-3.8-flash',
-    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
   ];
   static const List<String> groqModelsList = [
     'openai/gpt-oss-120b',
@@ -302,7 +306,7 @@ class AppProvider extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   String _aiProvider = 'groq';
-  String _geminiModel = 'gemini-3.8-flash';
+  String _geminiModel = 'gemini-3.5-flash-lite';
   String _groqModel = 'openai/gpt-oss-120b';
   String _mcpModel = 'gemini-2.5 (personal)';
   String _geminiApiKey = '';

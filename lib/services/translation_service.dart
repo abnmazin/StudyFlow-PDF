@@ -6,6 +6,18 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import '../providers/app_state.dart';
 import 'mcp_client_service.dart';
 
+/// Kept separate from the provider calls so a prompt change can be tested
+/// without a network key. Translation still uses its original wording.
+String buildTranslationPrompt(String text) =>
+    "Translate the following text to Arabic (or English if it is already Arabic). Only return the translated text without any conversational filler:\n\n$text";
+
+/// Plain text is required because the explanation is saved into a
+/// DraggableTextWidget, which renders LaTeX only when its own flag is set.
+String buildArabicExplanationPrompt(String text) =>
+    "اشرح النص التالي باللغة العربية بأسلوب تعليمي مختصر وواضح. "
+    "استخدم نصاً عادياً فقط، بدون Markdown وبدون LaTeX وبدون أقواس تنسيق، "
+    "وابدأ بالخلاصة قبل التفاصيل. أرجع الشرح فقط دون مقدمة أو تعليق:\n\n$text";
+
 class TranslationService {
   static final TranslationService _instance = TranslationService._();
   TranslationService._();
@@ -14,15 +26,39 @@ class TranslationService {
   Future<String> translate(String text, AppProvider app) async {
     if (text.trim().isEmpty) return "";
 
+    return _askWithFallback(
+      app,
+      buildTranslationPrompt(text),
+      'فشلت الترجمة: تحقق من مفاتيح API أو الاتصال بالإنترنت.',
+    );
+  }
+
+  /// Explains a selected PDF passage in Arabic using the same provider ring
+  /// as translation, so the explanation follows the user's AI settings.
+  Future<String> explainInArabic(String text, AppProvider app) async {
+    if (text.trim().isEmpty) return "";
+
+    return _askWithFallback(
+      app,
+      buildArabicExplanationPrompt(text),
+      'تعذر الشرح: تحقق من مفاتيح API أو الاتصال بالإنترنت.',
+    );
+  }
+
+  Future<String> _askWithFallback(
+    AppProvider app,
+    String prompt,
+    String exhaustedMessage,
+  ) async {
     app.resetFallbackAttempts();
 
     while (true) {
       try {
         final result = app.aiProvider == 'gemini'
-            ? await _translateGemini(text, app)
+            ? await _askGemini(prompt, app)
             : app.aiProvider == 'mcp'
-            ? await _translateMcp(text, app)
-            : await _translateGroq(text, app);
+            ? await _askMcp(prompt)
+            : await _askGroq(prompt, app);
         return result;
       } catch (e) {
         debugPrint(
@@ -32,7 +68,7 @@ class TranslationService {
         final canRetry = app.triggerAiFallback();
         if (!canRetry) {
           debugPrint('[TranslationService] All providers exhausted.');
-          return 'فشلت الترجمة: تحقق من مفاتيح API أو الاتصال بالإنترنت.';
+          return exhaustedMessage;
         }
         // Brief pause before retrying the next model/provider
         await Future.delayed(const Duration(milliseconds: 500));
@@ -111,7 +147,7 @@ class TranslationService {
     return arabicPattern.hasMatch(text);
   }
 
-  Future<String> _translateGemini(String text, AppProvider app) async {
+  Future<String> _askGemini(String prompt, AppProvider app) async {
     final settingsKey = app.geminiApiKey.trim();
     final envKey = (dotenv.env['GEMINI_API_KEY'] ?? '').trim();
     final apiKey = settingsKey.isNotEmpty ? settingsKey : envKey;
@@ -120,17 +156,15 @@ class TranslationService {
       return "فشل: GEMINI_API_KEY غير موجود في الإعدادات أو .env";
     }
 
-    final prompt =
-        "Translate the following text to Arabic (or English if it is already Arabic). Only return the translated text without any conversational filler:\n\n$text";
     final modelName = app.geminiModel;
 
     final model = GenerativeModel(model: modelName, apiKey: apiKey);
     final response = await model.generateContent([Content.text(prompt)]);
-    final translated = (response.text ?? '').trim();
-    return translated.isEmpty ? "لم أتمكن من الترجمة." : translated;
+    final answer = (response.text ?? '').trim();
+    return answer.isEmpty ? "لم أتمكن من الترجمة." : answer;
   }
 
-  Future<String> _translateGroq(String text, AppProvider app) async {
+  Future<String> _askGroq(String prompt, AppProvider app) async {
     final settingsKey = app.groqApiKey.trim();
     final envKey = (dotenv.env['GROQ_API_KEY'] ?? '').trim();
     final apiKey = settingsKey.isNotEmpty ? settingsKey : envKey;
@@ -139,8 +173,6 @@ class TranslationService {
       return "فشل: GROQ_API_KEY غير موجود في الإعدادات أو .env";
     }
 
-    final prompt =
-        "Translate the following text to Arabic (or English if it is already Arabic). Only return the translated text without any conversational filler:\n\n$text";
     final modelName = app.groqModel;
 
     final uri = Uri.parse('https://api.groq.com/openai/v1/chat/completions');
@@ -178,9 +210,7 @@ class TranslationService {
     return content.isEmpty ? "لم أتمكن من الترجمة." : content;
   }
 
-  Future<String> _translateMcp(String text, AppProvider app) async {
-    final prompt =
-        "Translate the following text to Arabic (or English if it is already Arabic). Only return the translated text without any conversational filler:\n\n$text";
+  Future<String> _askMcp(String prompt) async {
     final answer = await McpClientService.instance.askQuestion(prompt);
     final translated = answer.trim();
     return translated.isEmpty ? "لم أتمكن من الترجمة." : translated;
